@@ -61,3 +61,10 @@ No PMX Editor binaries or libraries are included or redistributed here.
 
 The original MIT copyright notice, this NOTICE, and the unofficial disclaimer
 above must be retained in redistributions.
+
+VMD PREVIEW EXTENSION / 动作预览扩展
+----------------------------------
+
+Version 0.2.1 extends zhangyan453/pmxeditor-mcp-zh v0.2.0-zh.1 with VMDView
+preview commands. The plugin DLL for this version is built against the PMX
+Editor 0273 SDK. The MIT license and the credits above apply to this fork.

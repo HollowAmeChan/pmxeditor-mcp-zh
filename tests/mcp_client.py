@@ -9,12 +9,18 @@ MCP クライアントを用意しなくても、この 1 ファイルでひと�
 PMX エディタをプラグイン入りで起動しておくこと。
 """
 import json
+import os
 import sys
 import urllib.error
 import urllib.request
 
 HOST = "127.0.0.1"
-PORT = 38731
+try:
+    PORT = int(os.environ.get("PMX_MCP_PORT", "38731"))
+    if not 1 <= PORT <= 65535:
+        raise ValueError
+except ValueError:
+    raise SystemExit("PMX_MCP_PORT must be an integer from 1 to 65535.")
 PATH = "/mcp"
 URL = "http://%s:%d%s" % (HOST, PORT, PATH)
 
@@ -97,7 +103,11 @@ def main():
                 print("  %-22s %s" % (t["name"], head[:80]))
             return 0
         args = json.loads(sys.argv[2]) if len(sys.argv) > 2 else {}
-        print(call(sys.argv[1], args)[0])
+        text, result = call(sys.argv[1], args)
+        if result.get("isError"):
+            print(text, file=sys.stderr)
+            return 1
+        print(text)
         return 0
     except NotRunning as e:
         print(e, file=sys.stderr)

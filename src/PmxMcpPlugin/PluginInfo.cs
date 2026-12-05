@@ -5,7 +5,7 @@ namespace PmxMcp
     {
         public const string ServerName = "pmx-editor";
         public const string DisplayName = "PMX Editor MCP Plugin";
-        public const string Version = "0.2.0";
+        public const string Version = "0.2.1";
 
         /// <summary>MCP protocol revision this server implements.</summary>
         public const string ProtocolVersion = "2025-06-18";
@@ -17,6 +17,7 @@ namespace PmxMcp
             "and modify it with set_model_info / set_bone / set_material.\n" +
             "Edits go through the editor's normal undo stack, so 'undo' reverts the last change.\n" +
             "capture_viewport returns a PNG screenshot of the PmxView window - use it to check results visually.\n" +
+            "Use preview_load_vmd with the current model, then preview_play or preview_stop in VMDView.\n" +
             "Indices are 0-based and always refer to the model currently open in the editor.";
     }
 }

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.1 开发版（未发布）
+
+- 从中文上游 v0.2.0-zh.1 的 52 个工具扩充到 56 个，增加 `preview_load_vmd`、`preview_play`、`preview_stop`、`preview_status`。
+- 用 PMXEditor 0273 SDK 编译插件，并在 0273 原生 VMDView 中验证两个动作的载入、播放、停止和窗口状态。0254e 的已知兼容性来自中文上游版本，本次新增功能在该版本尚待验证。
+- 新增动作预览冒烟测试 `tests/preview_smoke.py MODEL MOTION [MOTION...]`。客户端默认连接 `38731`，可使用 `PMX_MCP_PORT` 指定其他端口。
+
 ## 0.2.0 - 2026-08-30
 
 PEPlugin が触れるモデル要素を、ひととおり道具にしました。ツールは 18 個から 52 個へ。

@@ -6,7 +6,7 @@
 戻り値は MCP の `content` (テキスト) と `structuredContent` (同じ内容の JSON オブジェクト) の両方で返します。
 `capture_viewport` のみ画像コンテンツを返します。
 
-ツールは全 52 個です。
+ツールは全 56 個です。モデル編集用の 52 個に加え、VMDView のプレビュー用ツールを 4 個収録しています。
 
 ---
 
@@ -671,6 +671,21 @@ Moves the PmxView camera. Pass position and target as [x, y, z]; up defaults to 
 | `position` | number[3] | **必須。**Eye position [x, y, z] |
 | `target` | number[3] | **必須。**Look-at point [x, y, z] |
 | `up` | number[3] | Up vector [x, y, z] |
+
+---
+
+## VMDView 动作预览
+
+以下 4 个工具在 PMXEditor 0273 上实测。先在编辑器中打开带骨骼和顶点的模型。预览读取模型当前的编辑状态，模型有改动时再次载入 VMD 即可刷新预览。
+
+| 工具 | 参数 | 权限 | 成功时返回 |
+| --- | --- | --- | --- |
+| `preview_load_vmd` | `path` 必填，指向本机已有的 `.vmd` 文件的绝对路径 | `allowWrite` 和 `allowFileAccess` | `view_open: true` 和本次载入的 `motion` 路径 |
+| `preview_play` | 无 | `allowWrite` | `command_sent: "play"` 和 `view_open` |
+| `preview_stop` | 无 | `allowWrite` | `command_sent: "stop"` 和 `view_open` |
+| `preview_status` | 无 | 只读 | 布尔值 `view_open` |
+
+播放和停止要求 VMDView 已打开。`command_sent` 表示指令已发出，`view_open` 反映窗口状态。逐帧骨骼读取和物理 Fix 导出需通过其他途径完成。`capture_viewport` 的截图来源是模型编辑窗口 PmxView。
 
 ---
 

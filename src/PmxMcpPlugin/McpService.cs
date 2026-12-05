@@ -41,6 +41,7 @@ namespace PmxMcp
             SelectionTools.Register(m_registry, editor);
             FileTools.Register(m_registry, editor);
             ViewTools.Register(m_registry, editor);
+            PreviewTools.Register(m_registry, editor);
 
             m_transport = new HttpTransport(m_config, new McpDispatcher(m_registry));
         }
