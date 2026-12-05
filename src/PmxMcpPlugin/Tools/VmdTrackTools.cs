@@ -44,19 +44,43 @@ namespace PmxMcp
 
             using (var reader = new BinaryReader(File.OpenRead(path)))
             {
-                if (reader.BaseStream.Length < 54 ||
-                    FixedString(reader.ReadBytes(30), 30, Encoding.ASCII) != "Vocaloid Motion Data 0002")
-                    throw new McpToolException("Expected a VMD 0002 header.");
-                string modelName = FixedString(reader.ReadBytes(20), 20, Japanese);
-                uint count = reader.ReadUInt32();
-                if ((long)count * RecordSize > reader.BaseStream.Length - reader.BaseStream.Position)
-                    throw new McpToolException("Truncated VMD bone key table.");
+                string modelName;
+                uint count = ReadHeader(reader, out modelName);
                 var result = Json.Obj("path", path, "model_name", modelName, "source", "vmd_file",
                     "bone_key_count", count, "next_cursor", null);
                 if (listTracks) Tracks(reader, count, cursor, limit, result);
                 else Keys(reader, count, cursor, limit, args, result);
                 return result;
             }
+        }
+
+        private static uint ReadHeader(BinaryReader reader, out string modelName)
+        {
+            if (reader.BaseStream.Length < 54 ||
+                FixedString(reader.ReadBytes(30), 30, Encoding.ASCII) != "Vocaloid Motion Data 0002")
+                throw new McpToolException("Expected a VMD 0002 header.");
+            modelName = FixedString(reader.ReadBytes(20), 20, Japanese);
+            uint count = reader.ReadUInt32();
+            if ((long)count * RecordSize > reader.BaseStream.Length - reader.BaseStream.Position)
+                throw new McpToolException("Truncated VMD bone key table.");
+            return count;
+        }
+
+        internal static HashSet<string> BoneTrackNames(string path)
+        {
+            var names = new HashSet<string>(StringComparer.Ordinal);
+            using (var r = new BinaryReader(File.OpenRead(path)))
+            {
+                string modelName;
+                uint count = ReadHeader(r, out modelName);
+                var record = new byte[RecordSize];
+                for (uint i = 0; i < count; i++)
+                {
+                    ReadRecord(r, record);
+                    names.Add(FixedString(record, 15, Japanese));
+                }
+            }
+            return names;
         }
 
         private static string FixedString(byte[] bytes, int length, Encoding encoding)

@@ -113,8 +113,12 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path, help="New directory for results and timing reports")
     parser.add_argument("--ports", nargs="+", type=int, required=True, help="One port per dedicated PE instance")
-    parser.add_argument("--one-fix", action="store_true",
-                        help="Pack all 25 independent chains into one PMX, baked once on the first port")
+    packing = parser.add_mutually_exclusive_group()
+    packing.add_argument("--one-fix", dest="one_fix", action="store_true",
+                         help="Pack all 25 independent chains into one native Fix on the first port (default)")
+    packing.add_argument("--split", dest="one_fix", action="store_false",
+                         help="Distribute five mass variants across the supplied PE ports")
+    parser.set_defaults(one_fix=True)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--serial-control", action="store_true", help="Also run all 25 single-chain controls sequentially")
     mode.add_argument("--compare-with", type=Path, help="Check against an existing sweep's serial/ VMD directory")

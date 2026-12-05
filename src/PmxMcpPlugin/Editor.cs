@@ -43,7 +43,11 @@ namespace PmxMcp
 
         public void LoadPreviewMotion(string path)
         {
-            var model = State();
+            LoadPreviewMotion(State(), path);
+        }
+
+        public void LoadPreviewMotion(IPXPmx model, string path)
+        {
             if (model.Bone.Count == 0 || model.Vertex.Count == 0)
                 throw new McpToolException("Open a rigged model first.");
             var motion = m_args.Host.Builder.SC.Vmd(model, path);

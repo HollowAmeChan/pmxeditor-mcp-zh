@@ -15,6 +15,7 @@ namespace PmxMcp
         private sealed class Job
         {
             public string Id, Output, Staging, Status, Message;
+            public PackedPreviewTools.Tracks Packed;
             public uint Keys;
             public long Bytes;
             public IntPtr ViewHandle;
@@ -68,52 +69,61 @@ namespace PmxMcp
                             return Snapshot(known);
                         }
                     }
-                    editor.RequireWrite();
-                    string path = Json.Str(args, "path", "");
-                    if (string.IsNullOrWhiteSpace(path) || (Path.GetPathRoot(path) ?? "").Length < 3 ||
-                        !string.Equals(Path.GetExtension(path), ".vmd", StringComparison.OrdinalIgnoreCase))
-                        throw new McpToolException("Supply an absolute .vmd output path.");
-                    path = Path.GetFullPath(path);
-                    if (!Directory.Exists(Path.GetDirectoryName(path)) || File.Exists(path) || Directory.Exists(path))
-                        throw new McpToolException("The output must be a new file in an existing directory.");
-                    var id = Guid.NewGuid().ToString("N");
-                    var job = new Job { Id = id, Output = path, Status = "queued",
-                        Staging = Path.Combine(Path.GetDirectoryName(path), ".pmx-mcp-" + id + ".vmd") };
-                    lock (Gate)
-                    {
-                        RequireIdle();
-                        current = job;
-                        Jobs.Add(id, job);
-                        JobOrder.Enqueue(id);
-                        if (JobOrder.Count > 16) Jobs.Remove(JobOrder.Dequeue());
-                    }
+                    return Start(editor, Json.Str(args, "path", ""), null);
+                });
+        }
+
+        internal static object Start(Editor editor, string path, Func<PackedPreviewTools.Tracks> prepare)
+        {
+            editor.RequireFileAccess();
+            editor.RequireWrite();
+            if (string.IsNullOrWhiteSpace(path) || (Path.GetPathRoot(path) ?? "").Length < 3 ||
+                !string.Equals(Path.GetExtension(path), ".vmd", StringComparison.OrdinalIgnoreCase))
+                throw new McpToolException("Supply an absolute .vmd output path.");
+            path = Path.GetFullPath(path);
+            if (!Directory.Exists(Path.GetDirectoryName(path)) || File.Exists(path) || Directory.Exists(path))
+                throw new McpToolException("The output must be a new file in an existing directory.");
+            var id = Guid.NewGuid().ToString("N");
+            var job = new Job { Id = id, Output = path, Status = "queued",
+                Staging = Path.Combine(Path.GetDirectoryName(path), ".pmx-mcp-" + id + ".vmd") };
+            lock (Gate)
+            {
+                RequireIdle();
+                current = job;
+                Jobs.Add(id, job);
+                JobOrder.Enqueue(id);
+                if (JobOrder.Count > 16) Jobs.Remove(JobOrder.Dequeue());
+            }
+            try
+            {
+                editor.Ui(delegate
+                {
+                    if (prepare != null) job.Packed = prepare();
+                    if (!editor.Connector.View.PMDView.IsVmdViewBootup)
+                        throw new McpToolException("Load a motion in VMDView first.");
+                    var view = FindView();
+                    EventHandler closed = delegate { Update(job, "failed", "VMDView closed before the queued export started."); };
+                    view.Disposed += closed;
                     try
                     {
-                        editor.Ui(delegate
+                        view.BeginInvoke((Action)delegate
                         {
-                            if (!editor.Connector.View.PMDView.IsVmdViewBootup)
-                                throw new McpToolException("Load a motion in VMDView first.");
-                            var view = FindView();
-                            EventHandler closed = delegate { Update(job, "failed", "VMDView closed before the queued export started."); };
-                            view.Disposed += closed;
-                            try
-                            {
-                                view.BeginInvoke((Action)delegate
-                                {
-                                    view.Disposed -= closed;
-                                    if (!view.IsDisposed) Run(editor, view, job);
-                                });
-                            }
-                            catch { view.Disposed -= closed; throw; }
+                            view.Disposed -= closed;
+                            if (!view.IsDisposed) Run(editor, view, job);
                         });
                     }
-                    catch (Exception ex)
-                    {
-                        Update(job, "failed", ex.Message);
-                        throw;
-                    }
-                    lock (Gate) return Snapshot(job);
+                    catch { view.Disposed -= closed; throw; }
                 });
+            }
+            catch (Exception ex)
+            {
+                var cause = ex.GetBaseException();
+                Update(job, "failed", cause.Message);
+                if (ex != cause && cause is McpToolException)
+                    throw new McpToolException(cause.Message);
+                throw;
+            }
+            lock (Gate) return Snapshot(job);
         }
 
         private static object Snapshot(Job j)
@@ -124,12 +134,14 @@ namespace PmxMcp
                 j.Status = "awaiting_dialog";
                 j.Message = "VMDView is waiting for a native dialog. If prompted for a file name, enter staging_path.";
             }
-            return Json.Obj("job_id", j.Id, "status", j.Status, "path", j.Output, "message", j.Message,
+            var result = Json.Obj("job_id", j.Id, "status", j.Status, "path", j.Output, "message", j.Message,
                 "staging_path", j.Status == "awaiting_dialog" ? j.Staging : null,
                 "max_wait_ms", MaxWaitMs, "native_timings_seconds", j.Status == "completed" ?
                     Json.Obj("rebuild", j.RebuildSeconds, "save", j.SaveSeconds,
                         "validate_publish", j.ValidatePublishSeconds) : null,
                 "bytes", j.Bytes, "bone_key_count", j.Keys);
+            if (j.Packed != null) result["tracks"] = j.Packed.ByCase;
+            return result;
         }
 
         private static void Update(Job job, string status, string message)
@@ -230,6 +242,7 @@ namespace PmxMcp
                     throw new McpToolException("Native export was cancelled or did not create the requested temporary file.");
                 long bytes;
                 uint keys = CheckVmd(job.Staging, out bytes);
+                if (job.Packed != null) job.Packed.CheckExport(job.Staging);
                 File.Move(job.Staging, job.Output);
                 lock (Gate)
                 {

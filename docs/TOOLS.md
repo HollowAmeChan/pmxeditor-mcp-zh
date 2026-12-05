@@ -1,12 +1,12 @@
 # ツールリファレンス / Tool reference
 
-すべてのインデックスは 0 始まりで、**PMX エディタで現在開いているモデル**を指します。
+インデックスは 0 始まりです。通常は編集中のモデルを指します。`preview_bake_cases` では指定した PMX ファイル内のインデックスを使います。
 書き込み系ツールは `allowWrite: false` のとき、ファイル系ツールは `allowFileAccess: false` のときエラーを返します。
 
 戻り値は MCP の `content` (テキスト) と `structuredContent` (同じ内容の JSON オブジェクト) の両方で返します。
 `capture_viewport` のみ画像コンテンツを返します。
 
-0.3.1 开发版共有 62 个 MCP 工具，包含批量物理参数编辑、原生时间轴读写、Fix 导出和 VMD 骨轨道读取。
+0.4.0 开发版共有 63 个 MCP 工具，包含同类试验打包、批量物理参数编辑、原生时间轴读写、Fix 导出和 VMD 骨轨道读取。
 
 ---
 
@@ -728,6 +728,18 @@ Moves the PmxView camera. Pass position and target as [x, y, z]; up defaults to 
 | `wait_ms` | integer | 配合 `job_id` 使用。可等待任务通知 0 到 1000 毫秒，默认立即返回。 |
 
 用 `path` 启动，用 `job_id` 查询。返回 `job_id`、`status`、`path`、`message`、`staging_path`、`bytes` 和 `bone_key_count`。客户端可以按 `max_wait_ms` 等待任务通知，直到 `completed` 或 `failed`。中间状态包括 `queued`、`rebuilding`、`exporting`、`awaiting_dialog`。若出现 `awaiting_dialog`，查看原生窗口及返回的 `message`。若窗口询问文件名，使用 `staging_path`。成功结果的 `native_timings_seconds` 给出重算、保存和校验发布耗时。[命令行入口](../scripts/pe_bake.py) · [物理测试说明](PHYSICS.md)
+
+### `preview_bake_cases`（写入及文件访问）
+
+把同一驱动动作下的多组参数交给 PE 一次原生 Fix。需要 `allowWrite` 和 `allowFileAccess`。
+
+| 参数 | 含义 |
+| --- | --- |
+| `model`、`motion` | 源 PMX 和输入 VMD 的绝对路径。 |
+| `path` | 合并结果的绝对 VMD 路径，目录须存在，文件名须为新文件。 |
+| `cases` | 具名实验数组。每项为 `{"name":"加重末端","parameters":{"bodies":[{"index":3,"mass":0.08}]}}`，基线可省略 `parameters` 或传 `null`。参数和索引使用模板 PMX 的 `set_physics_batch` 语义。 |
+
+启动返回 `job_id` 和 `tracks`。用 `preview_export_fix` 查询该编号直至 `completed`，再按 `tracks[实验名][源骨名]` 读输出 VMD。多个实验共享原动作的驱动骨轨道。实验所需的模型副本在内存中创建。[完整用法](PHYSICS.md)
 
 ## VMD 文件里的骨骼轨道
 

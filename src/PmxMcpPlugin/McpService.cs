@@ -45,6 +45,7 @@ namespace PmxMcp
             PreviewTools.Register(m_registry, editor);
             PreviewTimelineTools.Register(m_registry, editor);
             PreviewFixTools.Register(m_registry, editor);
+            PackedPreviewTools.Register(m_registry, editor);
             VmdTrackTools.Register(m_registry, editor);
 
             m_transport = new HttpTransport(m_config, new McpDispatcher(m_registry));

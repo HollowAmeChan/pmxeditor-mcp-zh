@@ -11,27 +11,20 @@ PMX エディタをプラグイン入りで起動しておくこと。
 import json
 import os
 import sys
+import time
 import urllib.error
 import urllib.request
 
+
 HOST = "127.0.0.1"
-try:
-    PORT = int(os.environ.get("PMX_MCP_PORT", "38731"))
-    if not 1 <= PORT <= 65535:
-        raise ValueError
-except ValueError:
-    raise SystemExit("PMX_MCP_PORT must be an integer from 1 to 65535.")
 PATH = "/mcp"
-URL = "http://%s:%d%s" % (HOST, PORT, PATH)
-
-_sid = None
 
 
-class NotRunning(Exception):
-    """サーバーに繋がらない。PMX エディタ側の問題なので、切り分けを添えて伝える。"""
+class NotRunning(ConnectionError):
+    """The selected local PE instance did not answer."""
 
 
-def _explain():
+def _explain(url):
     return (
         "PMX エディタの MCP サーバー (%s) に繋がりません。\n"
         "\n"
@@ -41,56 +34,141 @@ def _explain():
         "  3. [編集]-[プラグイン]-[MCP Server] で状態を確認できます。\n"
         "  4. ポートを変えている場合は PmxMcpPlugin.json に合わせてください。\n"
         "  5. PMX エディタを 2 つ起動していると、後から起動したほうは\n"
-        "     ポートを取れません。" % URL
+        "     ポートを取れません。" % url
     )
 
 
+class ProtocolError(RuntimeError):
+    """The HTTP or JSON-RPC request failed."""
+
+
+class Client:
+    def __init__(self, port=None):
+        if port is None:
+            try:
+                port = int(os.environ.get("PMX_MCP_PORT", "38731"))
+            except ValueError as error:
+                raise ValueError("PMX_MCP_PORT must be an integer from 1 to 65535.") from error
+        if type(port) is not int or not 1 <= port <= 65535:
+            raise ValueError("Supply a PE port from 1 to 65535.")
+        self.port = port
+        self.url = f"http://{HOST}:{port}{PATH}"
+        self.session = None
+
+    def rpc(self, method, params=None):
+        body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": method,
+                           "params": params or {}}, allow_nan=False).encode()
+        headers = {"Content-Type": "application/json", "Origin": "http://" + HOST,
+                   "Accept": "application/json, text/event-stream"}
+        if self.session:
+            headers["Mcp-Session-Id"] = self.session
+        req = urllib.request.Request(self.url, body, headers)
+        try:
+            with urllib.request.urlopen(req, timeout=120) as response:
+                if method == "initialize":
+                    self.session = response.headers.get("Mcp-Session-Id")
+                raw = response.read().decode("utf-8")
+        except urllib.error.HTTPError as error:
+            raise ProtocolError(f"{self.url}: HTTP {error.code} {error.reason}") from error
+        except urllib.error.URLError as error:
+            raise NotRunning(_explain(self.url) + f"\n\n  ({error.reason})") from error
+        if raw.startswith(("event:", "data:")):
+            raw = "".join(line[5:] for line in raw.splitlines() if line.startswith("data:"))
+        reply = json.loads(raw)
+        if "error" in reply:
+            raise ProtocolError(json.dumps(reply["error"], ensure_ascii=False))
+        return reply["result"]
+
+    def start(self):
+        return self.rpc("initialize", {"protocolVersion": "2025-06-18", "capabilities": {},
+                                       "clientInfo": {"name": "pmx-python", "version": "1"}})
+
+    def close(self):
+        if not self.session:
+            return
+        req = urllib.request.Request(self.url, headers={"Mcp-Session-Id": self.session}, method="DELETE")
+        try:
+            with urllib.request.urlopen(req, timeout=2):
+                pass
+        except OSError:
+            # A disconnected host expires abandoned sessions. Never mask the job's result.
+            pass
+        finally:
+            self.session = None
+
+    def call(self, name, args=None):
+        result = self.rpc("tools/call", {"name": name, "arguments": args or {}})
+        blocks = []
+        for block in result.get("content", []):
+            if block.get("type") == "text":
+                blocks.append(block["text"])
+            else:
+                blocks.append("<%s %d文字>" % (block.get("type"), len(block.get("data", ""))))
+        return "\n".join(blocks), result
+
+    def call_json(self, name, **args):
+        text, result = self.call(name, args)
+        if result.get("isError"):
+            raise RuntimeError(f"{name}: {text}")
+        if "structuredContent" in result:
+            return result["structuredContent"]
+        return json.loads(text)
+
+
+def wait_for_fix(job, query, timeout):
+    """Wait for an existing native job; a timeout leaves the native job running."""
+    job_id = job["job_id"]
+    deadline = time.monotonic() + timeout
+    last_status = None
+    while job["status"] not in ("completed", "failed"):
+        if job["status"] != last_status:
+            print(f'{job_id} {job["status"]}: {job.get("message") or ""}', file=sys.stderr)
+            if job.get("staging_path"):
+                print(job["staging_path"], file=sys.stderr)
+            last_status = job["status"]
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError(f"Stopped waiting. Check preview_export_fix with job_id {job_id}.")
+        if job.get("max_wait_ms"):
+            wait_ms = min(job["max_wait_ms"], int(remaining * 1000))
+            job = query("preview_export_fix", job_id=job_id, wait_ms=wait_ms)
+        else:
+            # Older plugins only support immediate status queries.
+            time.sleep(min(remaining, .25))
+            job = query("preview_export_fix", job_id=job_id)
+    if job["status"] != "completed":
+        raise RuntimeError(job.get("message") or "Fix export failed.")
+    return job
+
+
+_default = None
+
+
+def default_client():
+    global _default
+    if _default is None:
+        _default = Client()
+    return _default
+
+
+def __getattr__(name):
+    # Existing scripts import PORT and URL. Read the default endpoint lazily so
+    # importing Client(port=...) also works with an unrelated default setting.
+    if name in ("PORT", "URL"):
+        return getattr(default_client(), name.lower())
+    raise AttributeError(name)
+
+
 def rpc(method, params=None):
-    """JSON-RPC を 1 往復。MCP の誤りは SystemExit、繋がらないのは NotRunning。"""
-    global _sid
-    body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": method,
-                       "params": params or {}}).encode()
-    headers = {"Content-Type": "application/json",
-               "Origin": "http://" + HOST,
-               "Accept": "application/json, text/event-stream"}
-    if _sid:
-        headers["Mcp-Session-Id"] = _sid
-
-    req = urllib.request.Request(URL, body, headers)
-    try:
-        with urllib.request.urlopen(req, timeout=120) as r:
-            if method == "initialize":
-                _sid = r.headers.get("Mcp-Session-Id")
-            raw = r.read().decode("utf-8")
-    except urllib.error.URLError as e:
-        raise NotRunning(_explain() + "\n\n  (%s)" % e.reason)
-
-    # Streamable HTTP は SSE で返すこともあるので data: 行を拾う
-    if raw.startswith("event:") or raw.startswith("data:"):
-        raw = "".join(l[5:] for l in raw.splitlines() if l.startswith("data:"))
-
-    d = json.loads(raw)
-    if "error" in d:
-        raise SystemExit("MCP の誤り: " + json.dumps(d["error"], ensure_ascii=False))
-    return d["result"]
+    return default_client().rpc(method, params)
 
 
 def start():
-    """繋いで初期化する。以後のやりとりに要るセッション ID もここで受け取る。"""
-    return rpc("initialize", {"protocolVersion": "2025-06-18", "capabilities": {},
-                              "clientInfo": {"name": "mcp_client.py", "version": "1"}})
+    return default_client().start()
 
 
 def call(name, args=None):
-    """道具を 1 つ呼ぶ。(本文, 生の返り) を返す。"""
-    r = rpc("tools/call", {"name": name, "arguments": args or {}})
-    out = []
-    for c in r.get("content", []):
-        if c.get("type") == "text":
-            out.append(c["text"])
-        else:
-            out.append("<%s %d文字>" % (c.get("type"), len(c.get("data", ""))))
-    return "\n".join(out), r
+    return default_client().call(name, args)
 
 
 def main():
@@ -109,6 +187,9 @@ def main():
             return 1
         print(text)
         return 0
+    except (ValueError, ProtocolError) as e:
+        print(e, file=sys.stderr)
+        return 1
     except NotRunning as e:
         print(e, file=sys.stderr)
         return 2

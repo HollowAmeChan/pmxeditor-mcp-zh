@@ -27,19 +27,27 @@ namespace PmxMcp
             registry.Add("set_physics_batch", "按索引在同一个模型快照内修改多颗刚体和多条 Joint，全部成功后提交一次。角度用弧度。",
                 schema, false, args =>
                 {
-                    foreach (string field in args.Keys)
-                        if (!properties.ContainsKey(field)) throw new McpToolException("Unknown batch field: " + field);
-                    return editor.Edit<object>((model, change) =>
-                    {
-                        int[] bodies = ApplyRows(args, "bodies", BodyFields, model.Body.Count,
-                            (i, row) => PhysicsTools.ApplyBody(model, model.Body[i], row));
-                        int[] joints = ApplyRows(args, "joints", JointFields, model.Joint.Count,
-                            (i, row) => PhysicsTools.ApplyJoint(model, model.Joint[i], row));
-                        if (bodies.Length + joints.Length == 0)
-                            throw new McpToolException("Supply at least one body or joint edit.");
-                        return Json.Obj("body_indices", bodies, "joint_indices", joints);
-                    });
+                    CheckFields(args);
+                    return editor.Edit<object>((model, change) => Apply(model, args));
                 });
+        }
+
+        internal static void CheckFields(Dictionary<string, object> args)
+        {
+            foreach (string field in args.Keys)
+                if (field != "bodies" && field != "joints") throw new McpToolException("Unknown batch field: " + field);
+        }
+
+        // Changes only the supplied snapshot, which may belong to an isolated preview case.
+        internal static object Apply(IPXPmx model, Dictionary<string, object> args)
+        {
+            int[] bodies = ApplyRows(args, "bodies", BodyFields, model.Body.Count,
+                (i, row) => PhysicsTools.ApplyBody(model, model.Body[i], row));
+            int[] joints = ApplyRows(args, "joints", JointFields, model.Joint.Count,
+                (i, row) => PhysicsTools.ApplyJoint(model, model.Joint[i], row));
+            if (bodies.Length + joints.Length == 0)
+                throw new McpToolException("Supply at least one body or joint edit.");
+            return Json.Obj("body_indices", bodies, "joint_indices", joints);
         }
 
         private static object RowsSchema(ToolDefinition single, string[] fields)

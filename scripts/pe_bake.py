@@ -32,27 +32,7 @@ def bake(model, motion, output, parameters=None, timeout=300):
     call("preview_load_vmd", path=str(motion))
     loaded = time.monotonic()
     job = call("preview_export_fix", path=str(output))
-    job_id = job["job_id"]
-    deadline = time.monotonic() + timeout
-    last_status = None
-    while job["status"] not in ("completed", "failed"):
-        if job["status"] != last_status:
-            print(f'{job_id} {job["status"]}: {job.get("message") or ""}', file=sys.stderr)
-            if job.get("staging_path"):
-                print(job["staging_path"], file=sys.stderr)
-            last_status = job["status"]
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            raise TimeoutError(f"Stopped waiting. Check preview_export_fix with job_id {job_id}.")
-        if job.get("max_wait_ms"):
-            wait_ms = min(job["max_wait_ms"], int(remaining * 1000))
-            job = call("preview_export_fix", job_id=job_id, wait_ms=wait_ms)
-        else:
-            # Older plugins only support immediate status queries.
-            time.sleep(min(remaining, .25))
-            job = call("preview_export_fix", job_id=job_id)
-    if job["status"] != "completed":
-        raise RuntimeError(job.get("message") or "Fix export failed.")
+    job = mcp.wait_for_fix(job, call, timeout)
     finished = time.monotonic()
     job["timings_seconds"] = {
         "initialize": connected - started,

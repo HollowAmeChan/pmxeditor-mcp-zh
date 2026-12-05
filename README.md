@@ -1,4 +1,4 @@
-# PMXEditor MCP 中文版 · 0.3.1 开发版
+# PMXEditor MCP 中文版 · 0.4.0 开发版
 
 通过 MCP 读取和编辑 PMXEditor 中的模型，在原生 VMDView 中播放动作、查看当前帧、烘焙物理，并从导出的 VMD 读取骨骼运动。插件直接在 PMXEditor 内提供服务。
 
@@ -13,11 +13,12 @@
 - 0.2.1 加入 4 个 VMDView 工具，支持载入动作、播放、停止及查询窗口状态。
 - 0.3.0 在原有 56 个工具上新增 6 个。可以批量修改刚体和 Joint，读取和定位预览帧，导出 PE 原生物理 Fix，并查询 VMD 文件里的骨轨道和关键帧。
 - 0.3.1 支持五个独立 PE 并行验证。随附的三节无碰撞试件还可以在一次原生 Fix 中计算五组关节参数，导出后离线核对每一节。[复跑命令与实测](docs/PHYSICS.md)
+- 0.4.0 将同类验证封装为 `preview_bake_cases`。传入源 PMX、动作和一份参数清单，原生 PE 一次 Fix 即可返回各组的骨骼轨道。[批量验证用法](docs/PHYSICS.md)
 - 当前 `dist/PmxMcpPlugin.dll` 用 0273 SDK 编译。中文上游在 0254e（PEPlugin 0.0.8.4）验证过原有工具，本版 DLL 和新增预览功能在 0254e 上尚待验证。
 
 ## 功能
 
-共有 62 个 MCP 工具。物理调试时可以先用 `list_bodies` 或 `list_joints` 并传入 `include_parameters: true` 查看完整参数，再用 `set_physics_batch` 一次提交多处修改。
+共有 63 个 MCP 工具。同一 PMX、同一 VMD 的独立参数组默认通过 `preview_bake_cases` 一次提交。直接编辑模型时，可用 `list_bodies` 或 `list_joints` 读取完整参数，再用 `set_physics_batch` 提交修改。
 
 - 模型信息、PMX 文件头、打开/保存、撤销/重做
 - 骨骼（含 IK、追加变形、固定轴、局部坐标系）

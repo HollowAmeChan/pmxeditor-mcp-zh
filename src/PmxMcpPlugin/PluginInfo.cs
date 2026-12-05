@@ -5,7 +5,7 @@ namespace PmxMcp
     {
         public const string ServerName = "pmx-editor";
         public const string DisplayName = "PMX Editor MCP Plugin";
-        public const string Version = "0.3.1";
+        public const string Version = "0.4.0";
 
         /// <summary>MCP protocol revision this server implements.</summary>
         public const string ProtocolVersion = "2025-06-18";
@@ -18,6 +18,7 @@ namespace PmxMcp
             "Edits go through the editor's normal undo stack, so 'undo' reverts the last change.\n" +
             "capture_viewport returns a PNG screenshot of the PmxView window - use it to check results visually.\n" +
             "Use preview_load_vmd with the current model, then preview_play or preview_stop in VMDView.\n" +
+            "For physics parameter comparisons, group independent cases by source PMX and driving VMD. Submit each compatible group once with preview_bake_cases. Use its track map to read each case from the shared Fix.\n" +
             "Indices are 0-based and always refer to the model currently open in the editor.";
     }
 }
