@@ -24,6 +24,7 @@ namespace PmxMcp
                 "list_bodies",
                 "列出刚体及其骨骼、模式、形状和位置。分页返回，可按名称筛选。",
                 Schema.Object(Json.Obj(
+                    "include_parameters", Schema.Bool("包含质量、阻尼、碰撞和尺寸等完整参数"),
                     "offset", Schema.Int("返回的起始刚体索引（默认 0）"),
                     "limit", Schema.Int("返回的刚体数量（默认 200，最大 1000）"),
                     "name_contains", Schema.Str("仅返回日文名或英文名包含此文本的刚体"))),
@@ -100,6 +101,7 @@ namespace PmxMcp
                 "list_joints",
                 "列出 Joint 及其连接的两个刚体和位置。分页返回。",
                 Schema.Object(Json.Obj(
+                    "include_parameters", Schema.Bool("包含平移、旋转限位和弹簧等完整参数"),
                     "offset", Schema.Int("返回的起始 Joint 索引（默认 0）"),
                     "limit", Schema.Int("返回的 Joint 数量（默认 200，最大 1000）"),
                     "name_contains", Schema.Str("仅返回日文名或英文名包含此文本的 Joint"))),
@@ -271,7 +273,7 @@ namespace PmxMcp
                 List<object> rows = new List<object>();
                 for (int n = offset; n < offset + limit; n++)
                 {
-                    rows.Add(BodyRow(pmx, matched[n], pmx.Body[matched[n]], false));
+                    rows.Add(BodyRow(pmx, matched[n], pmx.Body[matched[n]], Json.Bool(args, "include_parameters", false)));
                 }
                 return Json.Obj(
                     "total", pmx.Body.Count,
@@ -292,7 +294,7 @@ namespace PmxMcp
         }
 
         /// <summary>Applies the shared body fields; used by both set_body and add_body.</summary>
-        private static void ApplyBody(IPXPmx pmx, IPXBody b, Dictionary<string, object> args)
+        internal static void ApplyBody(IPXPmx pmx, IPXBody b, Dictionary<string, object> args)
         {
             if (Json.Has(args, "new_name")) b.Name = Json.Str(args, "new_name", b.Name);
             if (Json.Has(args, "new_name_en")) b.NameE = Json.Str(args, "new_name_en", b.NameE);
@@ -421,7 +423,7 @@ namespace PmxMcp
                 List<object> rows = new List<object>();
                 for (int n = offset; n < offset + limit; n++)
                 {
-                    rows.Add(JointRow(pmx, matched[n], pmx.Joint[matched[n]], false));
+                    rows.Add(JointRow(pmx, matched[n], pmx.Joint[matched[n]], Json.Bool(args, "include_parameters", false)));
                 }
                 return Json.Obj(
                     "total", pmx.Joint.Count,
@@ -441,7 +443,7 @@ namespace PmxMcp
             });
         }
 
-        private static void ApplyJoint(IPXPmx pmx, IPXJoint j, Dictionary<string, object> args)
+        internal static void ApplyJoint(IPXPmx pmx, IPXJoint j, Dictionary<string, object> args)
         {
             if (Json.Has(args, "new_name")) j.Name = Json.Str(args, "new_name", j.Name);
             if (Json.Has(args, "new_name_en")) j.NameE = Json.Str(args, "new_name_en", j.NameE);

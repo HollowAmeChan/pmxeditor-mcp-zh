@@ -20,6 +20,7 @@ namespace PmxMcp
                     path = Path.GetFullPath(path);
                     return editor.Ui<object>(delegate
                     {
+                        PreviewFixTools.RequireIdle();
                         editor.LoadPreviewMotion(path);
                         if (!editor.Connector.View.PMDView.IsVmdViewBootup)
                             throw new McpToolException("VMDView did not open.");
@@ -37,6 +38,7 @@ namespace PmxMcp
             editor.RequireWrite();
             return editor.Ui<object>(delegate
             {
+                PreviewFixTools.RequireIdle();
                 var view = editor.Connector.View.PMDView;
                 if (!view.IsVmdViewBootup) throw new McpToolException("Load a VMD into VMDView first.");
                 if (play) view.PlayVmdView();

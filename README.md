@@ -1,8 +1,8 @@
-# PMXEditor MCP 中文版 · 0.2.1 开发版
+# PMXEditor MCP 中文版 · 0.3.0 开发版
 
-把 PMXEditor（MikuMikuDance 模型编辑器）变成一个 MCP 服务器：AI 客户端可以直接读取和编辑当前打开的 PMX 模型，不需要额外的桥接进程。
+通过 MCP 读取和编辑 PMXEditor 中的模型，在原生 VMDView 中播放动作、查看当前帧、烘焙物理，并从导出的 VMD 读取骨骼运动。插件直接在 PMXEditor 内提供服务。
 
-本仓库在简体中文分支 v0.2.0-zh.1 的基础上增加了原生 VMD 动作预览。项目沿用日文上游 0.2.0 的 MIT 许可证。[中文分支](https://github.com/zhangyan453/pmxeditor-mcp-zh) · [日文上游](https://github.com/chiqurjin/PMXEditor_MCP_Plugin)
+本仓库基于简体中文分支 v0.2.0-zh.1，沿用日文上游 0.2.0 的 MIT 许可证。[中文分支](https://github.com/zhangyan453/pmxeditor-mcp-zh) · [日文上游](https://github.com/chiqurjin/PMXEditor_MCP_Plugin)
 
 > PMXEditor 是 極北P (kkhk22) 的著作物。本插件是**非官方**插件，与 PMXEditor 作者无关，请勿向 PMXEditor 作者反馈本插件的问题。
 
@@ -10,12 +10,13 @@
 
 - 中文上游翻译了原有 52 个 MCP 工具描述和 259 条参数描述，保留了英文工具名和参数名。
 - `capture_viewport` 改为用 Win32 `PrintWindow` 抓取 PmxView 窗口。PMXEditor 0254e 的 `IPXPmxViewConnector` 没有上游使用的 `GetClientImage()`，这样截图也不会混入编辑器面板。
-- 本版新增 4 个 VMDView 工具。在 PMXEditor 0273（PEPlugin 0.0.8.9）上实测了载入两个 VMD、播放、停止及查询窗口状态。
+- 0.2.1 加入 4 个 VMDView 工具，支持载入动作、播放、停止及查询窗口状态。
+- 0.3.0 在原有 56 个工具上新增 6 个。可以批量修改刚体和 Joint，读取和定位预览帧，导出 PE 原生物理 Fix，并查询 VMD 文件里的骨轨道和关键帧。
 - 当前 `dist/PmxMcpPlugin.dll` 用 0273 SDK 编译。中文上游在 0254e（PEPlugin 0.0.8.4）验证过原有工具，本版 DLL 和新增预览功能在 0254e 上尚待验证。
 
 ## 功能
 
-工具总数为 56 个，包含原有的 52 个模型编辑工具和 4 个动作预览工具。
+共有 62 个 MCP 工具。物理调试时可以先用 `list_bodies` 或 `list_joints` 并传入 `include_parameters: true` 查看完整参数，再用 `set_physics_batch` 一次提交多处修改。
 
 - 模型信息、PMX 文件头、打开/保存、撤销/重做
 - 骨骼（含 IK、追加变形、固定轴、局部坐标系）
@@ -24,7 +25,7 @@
 - 显示枠
 - 刚体、Joint、SoftBody（PMX 2.1）
 - 当前选择、相机、视口截图
-- 原生 VMDView 动作载入、播放、停止和窗口状态
+- 原生 VMDView 动作预览、时间轴、物理 Fix 与 VMD 骨关键帧读取
 
 MCP 客户端收到中文描述。完整参数见[工具参考](docs/TOOLS.md)。
 
@@ -59,36 +60,44 @@ PMXEditor 必须先运行，MCP 客户端才能连接。
 ## 从源码构建
 
 ```powershell
-pwsh -NoProfile -File .\build.ps1 -PmxEditorPath "C:\PmxEditor_0273" -Install
+pwsh -NoProfile -File .\build.ps1 -PmxEditorPath $env:PMXEDITOR_PATH -Install
 ```
 
-`-Install` 会把编译结果复制到 `_plugin\User`；重启 PMXEditor 后生效。构建只引用你本机的 PMXEditor DLL，仓库不包含也不转发这些文件。
+先将 `PMXEDITOR_PATH` 环境变量设为 PE 安装目录。`-Install` 会把编译结果复制到 `_plugin\User`，重启 PMXEditor 后生效。构建时引用本机的 PMXEditor DLL。
 
 ## 使用示例
 
 接入 MCP 后可以直接用自然语言下指令，例如：
 
-- “打开 `D:\MMD\model.pmx`，告诉我骨骼和材质数量。”
-- “把左腕骨骼绕 Z 轴旋转 30 度，然后撤销。”
+- “告诉我当前模型的骨骼和材质数量。”
+- “列出左腕骨骼的父级、可旋转标志和变形顺序。”
 - “把材质 3 的 diffuse 改成红色，边缘变细。”
 - “把相机转到正面，截一张图。”
-- “把当前模型另存到 `D:\out\model.pmx`。”
+- “列出衣摆刚体的质量、线性阻尼和角阻尼。”
 
 工具名保持英文，例如 `list_bones`、`set_bone`、`capture_viewport`。
 
-## 预览动作
+## 预览与烘焙物理
 
-打开带骨骼和顶点的模型，调用 `preview_load_vmd` 并传入本机 VMD 的绝对路径。它用编辑器中模型的当前状态打开原生 VMDView；修改模型后再次载入即可预览改动。用 `preview_play` 播放、`preview_stop` 停止，或用 `preview_status` 查询窗口是否打开。
+打开带骨骼和顶点的模型，把 VMD 的绝对路径传给 `preview_load_vmd`。它用模型当前的编辑状态打开 VMDView，修改参数后再次载入动作即可刷新。用 `preview_play` 播放、`preview_stop` 停止，或用 `preview_status` 查询窗口是否打开。
 
-`view_open` 表示窗口是否已打开，`command_sent` 表示播放或停止指令已发出。获取当前帧、逐帧读取骨骼以及导出物理 Fix VMD 均超出这四个工具的功能范围。需要烘焙时在 PE 的 VMDView 中执行 Fix 导出。
+`preview_get_frame` 从原生时间轴读取帧号。暂停后，用 `preview_seek_frame` 传入目标 `frame` 即可前后定位。普通预览中，刚体状态取决于此前逐帧播放的历史。要反复检查动作中同一帧的物理姿势，可先开启 VMDView 的「物理演算」，用 `preview_export_fix` 生成固定回放和一份新的 VMD，再用 `list_vmd_bone_tracks` 和 `read_vmd_bone_keys` 对照源动作与结果。
 
-预览测试用法为 `tests/preview_smoke.py MODEL MOTION [MOTION...]`。先启动装有插件的 PE，再在仓库根目录用 PowerShell 7 运行，路径替换为本机文件。
+命令行入口会连接已启动的 PE，打开指定模型，载入动作并等待原生 Fix 输出。下面的路径以仓库根目录为基准，请将 `motion.vmd` 换成要测试的动作，使用新的输出文件名。可选的 `--parameters` 接受与 `set_physics_batch` 相同的 JSON 对象。[烘焙脚本](scripts/pe_bake.py) · [物理测试说明](docs/PHYSICS.md)
 
 ```powershell
-py -3 .\tests\preview_smoke.py "C:\MMD\model.pmx" "C:\MMD\turn.vmd" "C:\MMD\dance.vmd"
+py -3 .\scripts\pe_bake.py .\tests\fixtures\two-link.pmx .\motion.vmd .\baked.vmd
 ```
 
-测试会在 PE 中打开指定模型并依次载入动作。只传一个动作时，测试会将它载入两次以检查重复载入。客户端默认连接端口 `38731`。若已在 PE 插件配置中使用其他端口，在同一个 PowerShell 窗口执行 `$env:PMX_MCP_PORT = '38732'`（替换为实际端口），再运行测试。
+### 用随附模型验证
+
+在用于测试的 PE 实例中开启 VMDView 物理。以下命令生成测试动作和两份物理结果，随后用相同动作验证前跳、后跳、播放中帧号推进和暂停后帧号保持。默认连接端口为 `38731`，可用环境变量 `PMX_MCP_PORT` 选择测试实例。[双节测试模型](tests/fixtures/two-link.pmx)
+
+```powershell
+$caseDir = Join-Path $env:TEMP ([guid]::NewGuid().ToString())
+py -3 .\tests\native_fix_smoke.py --output-dir $caseDir
+py -3 .\tests\preview_timeline_smoke.py .\tests\fixtures\two-link.pmx (Join-Path $caseDir drive.vmd)
+```
 
 ## 配置与安全
 
@@ -108,7 +117,7 @@ py -3 .\tests\preview_smoke.py "C:\MMD\model.pmx" "C:\MMD\turn.vmd" "C:\MMD\danc
 
 - 默认只监听 `127.0.0.1`，不对外网开放。
 - `token` 为空时不校验 `Authorization`；需要时请设置 Bearer token。
-- `allowWrite` 控制模型写操作和预览的载入、播放、停止。`allowFileAccess` 控制打开模型、保存模型及载入 VMD。查询预览窗口状态只需读取权限。
+- `allowWrite` 控制模型编辑，以及预览的载入、播放、停止、定位和启动 Fix。`allowFileAccess` 控制模型和动作文件读写、Fix 导出与任务查询。仅查询窗口和时间轴无需文件权限。
 - AI 可能覆盖现有 PMX 文件，操作前请备份；建议先另存为，再覆盖原文件。
 - 一次只能打开一个模型；截图需要 PmxView 窗口可见。
 
@@ -119,6 +128,7 @@ py -3 .\tests\preview_smoke.py "C:\MMD\model.pmx" "C:\MMD\turn.vmd" "C:\MMD\danc
 ├─ src/PmxMcpPlugin/       插件源码（C#）
 ├─ dist/PmxMcpPlugin.dll   编译产物
 ├─ docs/                   上游文档与安装手册
+├─ scripts/pe_bake.py      连接运行中的 PE 并烘焙模型与动作
 ├─ tests/                  MCP 冒烟测试脚本
 ├─ build.ps1               构建/安装脚本
 ├─ README.upstream.md      上游原始说明（日文/英文）

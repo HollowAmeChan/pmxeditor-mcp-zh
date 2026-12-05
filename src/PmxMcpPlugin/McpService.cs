@@ -38,10 +38,14 @@ namespace PmxMcp
             VertexTools.Register(m_registry, editor);
             NodeTools.Register(m_registry, editor);
             PhysicsTools.Register(m_registry, editor);
+            PhysicsBatchTools.Register(m_registry, editor);
             SelectionTools.Register(m_registry, editor);
             FileTools.Register(m_registry, editor);
             ViewTools.Register(m_registry, editor);
             PreviewTools.Register(m_registry, editor);
+            PreviewTimelineTools.Register(m_registry, editor);
+            PreviewFixTools.Register(m_registry, editor);
+            VmdTrackTools.Register(m_registry, editor);
 
             m_transport = new HttpTransport(m_config, new McpDispatcher(m_registry));
         }

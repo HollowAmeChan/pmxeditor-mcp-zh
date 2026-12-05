@@ -159,6 +159,7 @@ namespace PmxMcp
             editor.RequireWrite();
             return editor.Ui<object>(delegate
             {
+                PreviewFixTools.RequireIdle();
                 editor.Connector.Form.Undo();
                 return Json.Obj(
                     "undone", true,
@@ -172,6 +173,7 @@ namespace PmxMcp
             editor.RequireWrite();
             return editor.Ui<object>(delegate
             {
+                PreviewFixTools.RequireIdle();
                 editor.Connector.Form.Redo();
                 return Json.Obj(
                     "redone", true,

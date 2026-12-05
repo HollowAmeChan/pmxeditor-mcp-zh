@@ -59,7 +59,7 @@ def rpc(method, params=None):
     req = urllib.request.Request(URL, body, headers)
     try:
         with urllib.request.urlopen(req, timeout=120) as r:
-            if not _sid:
+            if method == "initialize":
                 _sid = r.headers.get("Mcp-Session-Id")
             raw = r.read().decode("utf-8")
     except urllib.error.URLError as e:

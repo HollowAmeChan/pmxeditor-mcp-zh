@@ -27,7 +27,8 @@ namespace PmxMcp
         private HttpListener m_listener;
         private Thread m_thread;
         private volatile bool m_running;
-        private string m_sessionId;
+        private readonly Dictionary<string, DateTime> m_sessions = new Dictionary<string, DateTime>();
+        private DateTime m_nextCleanup = DateTime.MinValue;
 
         public string LastError { get; private set; }
 
@@ -75,7 +76,7 @@ namespace PmxMcp
         public void Stop()
         {
             m_running = false;
-            m_sessionId = null;
+            lock (m_sessions) { m_sessions.Clear(); }
             HttpListener listener = m_listener;
             m_listener = null;
             if (listener != null)
@@ -164,7 +165,17 @@ namespace PmxMcp
                     HandlePost(context);
                     break;
                 case "DELETE":
-                    m_sessionId = null;
+                    string closing = request.Headers["Mcp-Session-Id"];
+                    if (!string.IsNullOrEmpty(closing))
+                    {
+                        bool removed;
+                        lock (m_sessions) { removed = m_sessions.Remove(closing); }
+                        if (!removed)
+                        {
+                            SendJson(context, 404, McpDispatcher.Error(null, -32600, "Unknown or expired session"));
+                            return;
+                        }
+                    }
                     SendStatus(context, 200);
                     break;
                 case "OPTIONS":
@@ -215,24 +226,44 @@ namespace PmxMcp
 
             string method = Json.Str(message, "method", "");
             string incomingSession = request.Headers["Mcp-Session-Id"];
-            if (method != "initialize"
-                && !string.IsNullOrEmpty(m_sessionId)
-                && !string.IsNullOrEmpty(incomingSession)
-                && incomingSession != m_sessionId)
+            if (method != "initialize" && !string.IsNullOrEmpty(incomingSession))
             {
-                SendJson(context, 404, McpDispatcher.Error(null, -32600, "Unknown or expired session"));
-                return;
+                bool known;
+                lock (m_sessions)
+                {
+                    known = m_sessions.ContainsKey(incomingSession);
+                    if (known) m_sessions[incomingSession] = DateTime.UtcNow;
+                }
+                if (!known)
+                {
+                    SendJson(context, 404, McpDispatcher.Error(null, -32600, "Unknown or expired session"));
+                    return;
+                }
             }
 
             Dictionary<string, object> response = m_dispatcher.Handle(message);
 
             if (method == "initialize")
             {
-                m_sessionId = Guid.NewGuid().ToString("N");
+                incomingSession = Guid.NewGuid().ToString("N");
+                lock (m_sessions)
+                {
+                    DateTime now = DateTime.UtcNow;
+                    if (now >= m_nextCleanup)
+                    {
+                        // Short-lived CLI clients may exit without sending DELETE.
+                        var expired = new List<string>();
+                        foreach (var entry in m_sessions)
+                            if (now - entry.Value > TimeSpan.FromDays(1)) expired.Add(entry.Key);
+                        foreach (string id in expired) m_sessions.Remove(id);
+                        m_nextCleanup = now.AddHours(1);
+                    }
+                    m_sessions.Add(incomingSession, now);
+                }
             }
-            if (!string.IsNullOrEmpty(m_sessionId))
+            if (!string.IsNullOrEmpty(incomingSession))
             {
-                context.Response.AddHeader("Mcp-Session-Id", m_sessionId);
+                context.Response.AddHeader("Mcp-Session-Id", incomingSession);
             }
 
             if (response == null)

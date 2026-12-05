@@ -6,7 +6,7 @@
 戻り値は MCP の `content` (テキスト) と `structuredContent` (同じ内容の JSON オブジェクト) の両方で返します。
 `capture_viewport` のみ画像コンテンツを返します。
 
-ツールは全 56 個です。モデル編集用の 52 個に加え、VMDView のプレビュー用ツールを 4 個収録しています。
+0.3.0 开发版共有 62 个 MCP 工具，在 0.2.1 的 56 个工具上增加了批量物理参数编辑、原生时间轴读写、Fix 导出和 VMD 骨轨道读取。
 
 ---
 
@@ -446,6 +446,7 @@ Lists rigid bodies with their bone, mode, shape and placement. Paged, and filter
 | `offset` | int | First body index to return (default 0) |
 | `limit` | int | How many bodies to return (default 200, max 1000) |
 | `name_contains` | string | Only bodies whose Japanese or English name contains this text |
+| `include_parameters` | bool | 默认 false。传 true 时，每一行也返回 `passGroup`、`mass`、`positionDamping`、`rotationDamping`、`restitution`、`friction`。 |
 
 ### `get_body` (読み取り)
 
@@ -521,6 +522,7 @@ Lists joints with the two bodies they connect and their placement. Paged.
 | `offset` | int | First joint index to return (default 0) |
 | `limit` | int | How many joints to return (default 200, max 1000) |
 | `name_contains` | string | Only joints whose Japanese or English name contains this text |
+| `include_parameters` | bool | 默认 false。传 true 时，每一行也返回 `moveLow`、`moveHigh`、`angleLow`、`angleHigh`、`springMove`、`springRotate`。 |
 
 ### `get_joint` (読み取り)
 
@@ -575,6 +577,26 @@ Deletes one joint.
 | --- | --- | --- |
 | `index` | int | Joint index |
 | `name` | string | Japanese joint name |
+
+---
+
+### `set_physics_batch`（写入）
+
+在同一个编辑器模型快照里按索引改动刚体和 Joint。参数校验全部通过后提交一次，可通过编辑器 Undo 撤销整批改动。返回 `body_indices` 和 `joint_indices`，分别列出两个数组实际修改的索引。提交后重新调用 `preview_load_vmd`，即可在 VMDView 中测试改动。
+
+| 参数 | 类型 | 每项允许修改的字段 |
+| --- | --- | --- |
+| `bodies` | object[] | `mass`, `position_damping`, `rotation_damping`, `restitution`, `friction`, `position`, `rotation`, `size`, `group`, `pass_group` |
+| `joints` | object[] | `position`, `rotation`, `move_low`, `move_high`, `angle_low`, `angle_high`, `spring_move`, `spring_rotate` |
+
+两个数组合计至少一项。每项包含从 0 开始的 `index` 和至少一个待修改字段，同一数组内索引必须唯一。位置、旋转、尺寸、限位和弹簧参数均用三个数值分量，角度用弧度。`group` 为 0 至 15，`pass_group` 为 16 个布尔值，true 表示忽略对应组的碰撞。以下请求修改一颗刚体的角阻尼和一条 Joint 的 X 轴角度范围。
+
+```json
+{
+  "bodies": [{"index": 1, "rotation_damping": 0.8}],
+  "joints": [{"index": 0, "angle_low": [-0.35, 0, 0], "angle_high": [0.35, 0, 0]}]
+}
+```
 
 ---
 
@@ -676,7 +698,7 @@ Moves the PmxView camera. Pass position and target as [x, y, z]; up defaults to 
 
 ## VMDView 动作预览
 
-以下 4 个工具在 PMXEditor 0273 上实测。先在编辑器中打开带骨骼和顶点的模型。预览读取模型当前的编辑状态，模型有改动时再次载入 VMD 即可刷新预览。
+先在编辑器中打开带骨骼和顶点的模型。预览读取模型当前的编辑状态，模型有改动时再次载入 VMD 即可刷新预览。
 
 | 工具 | 参数 | 权限 | 成功时返回 |
 | --- | --- | --- | --- |
@@ -685,7 +707,38 @@ Moves the PmxView camera. Pass position and target as [x, y, z]; up defaults to 
 | `preview_stop` | 无 | `allowWrite` | `command_sent: "stop"` 和 `view_open` |
 | `preview_status` | 无 | 只读 | 布尔值 `view_open` |
 
-播放和停止要求 VMDView 已打开。`command_sent` 表示指令已发出，`view_open` 反映窗口状态。逐帧骨骼读取和物理 Fix 导出需通过其他途径完成。`capture_viewport` 的截图来源是模型编辑窗口 PmxView。
+播放和停止要求 VMDView 已打开。`command_sent` 表示指令已发出，`view_open` 反映窗口状态。`capture_viewport` 的截图来源是模型编辑窗口 PmxView。
+
+### `preview_get_frame`（只读）
+
+无参数。读取 PMXEditor 0.2.7.3 自带 VmdViewLib 0.1.1.6 的原生帧号框与滑轨。返回 `current_frame`、`min_frame`、`max_frame`、`playing`、`seek_enabled` 和 `source: "VMDView"`。播放中可用该命令采样实际显示的帧号。未打开预览、布局无法识别或显示读数不一致时返回错误。
+
+### `preview_seek_frame`（写入）
+
+唯一必填参数 `frame` 为范围内的整数，包含首尾两端。先用 `preview_stop` 暂停，再定位。成功时返回与 `preview_get_frame` 相同的字段，并核对滑轨与帧号框是否均到达目标。播放中和 Fix 导出期间均拒绝定位。普通跳帧改变动作的显示位置，实时物理依赖先前各帧的状态。要重复观察指定帧的已解算物理，请先重建 Fix，再在固定回放中定位。
+
+### `preview_export_fix`（写入及文件访问）
+
+在已打开的 VMDView 中启用「物理演算」。以 `path` 启动导出，插件停止播放、调用「Fix再構築」，然后将当前 Fix 动作另存成带骨关键帧的 VMD。启动需要 `allowWrite` 与 `allowFileAccess`。同一时刻仅运行一个导出任务。
+
+| 参数 | 类型 | 含义 |
+| --- | --- | --- |
+| `path` | string | 目标 VMD 的绝对路径。目录须存在，文件名须为新的 `.vmd`。 |
+| `job_id` | string | 单独传入上次启动返回的编号，查询同一任务。查询只需要文件访问权限。 |
+
+一次调用只传其中一项。返回 `job_id`、`status`、`path`、`message`、`staging_path`、`bytes` 和 `bone_key_count`。轮询至 `completed` 或 `failed`。中间状态包括 `queued`、`rebuilding`、`exporting`、`awaiting_dialog`。若出现 `awaiting_dialog`，查看原生窗口及返回的 `message`；若窗口询问文件名，使用返回的 `staging_path`。成功发布时可用文件大小和骨键总数检查输出。[命令行入口](../scripts/pe_bake.py) · [物理测试说明](PHYSICS.md)
+
+## VMD 文件里的骨骼轨道
+
+这两个只读工具需要 `allowFileAccess`。可以直接读取源动作或 Fix 导出的 VMD 0002，按文件里的 CP932 骨名查询，与当前窗口打开的模型无关。两个工具都要求传入已有 VMD 的绝对 `path`，并支持 `limit`（默认 256，范围 1 至 2048）和 `cursor`（默认 0）。下一页传回上一页的 `next_cursor`，直到其为 `null`。共同的返回字段有 `path`、`model_name`、`source: "vmd_file"`、`bone_key_count` 和 `next_cursor`。
+
+### `list_vmd_bone_tracks`（只读及文件访问）
+
+按骨名排序并返回 `track_count` 与 `tracks`。每条轨道含 `bone`、`key_count`、`first_frame`、`last_frame`。同一 VMD 短名的键归入同一轨道，`cursor` 指向排序后的轨道位置。
+
+### `read_vmd_bone_keys`（只读及文件访问）
+
+除 `path`、`limit` 和 `cursor` 外，还可传 `bones`（精确骨名的字符串数组）与 `frames`（非负整数帧号数组）。省略筛选项即读取所有匹配记录。返回 `keys`，每个键含 `record_index`、`bone`、`frame`、`translation` 和 `rotation_xyzw`。位移是相应骨的局部偏移，旋转是文件存储的 XYZW 四元数。只返回文件中实际写入的键，保留原始次序和重复键，缺键的帧省略。`cursor` 指向骨键记录的位置。元数据为 `sample_kind: "stored_key"`、`coordinate_space: "vmd_bone_local"`、`frames_per_second: 30`。
 
 ---
 

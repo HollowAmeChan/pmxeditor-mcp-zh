@@ -45,6 +45,7 @@ namespace PmxMcp
 
             return editor.Ui<object>(delegate
             {
+                PreviewFixTools.RequireIdle();
                 if (extension == ".pmx")
                 {
                     editor.Connector.Form.OpenPMXFile(path);

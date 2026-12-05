@@ -77,6 +77,7 @@ namespace PmxMcp
             RequireWrite();
             return m_ui.Run(delegate
             {
+                PreviewFixTools.RequireIdle();
                 IPXPmx pmx = State();
                 Change change = new Change();
                 T result = func(pmx, change);

@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.0 开发版（未发布）
+
+- MCP 工具从 56 个增至 62 个。`set_physics_batch` 支持按索引在一次编辑里修改多颗刚体与多条 Joint。已有的 `list_bodies`、`list_joints` 加入 `include_parameters`，可在同一页比较完整参数。
+- `preview_get_frame` 读取原生 VMDView 的当前帧、播放状态与可定位范围。`preview_seek_frame` 在暂停时前后定位。使用 PE 0.2.7.3 的 0–45 帧动作实测了跳到 30、11、45、0 帧，播放中连续读到 0、2、4 帧，停止后保持在第 4 帧。
+- `preview_export_fix` 调用 VMDView 的原生物理 Fix，异步另存为新的 VMD，并通过任务编号查询结果。`list_vmd_bone_tracks` 汇总文件内的骨轨道，`read_vmd_bone_keys` 按骨名和帧号读取实际写入的局部位移及四元数。
+- 新增命令行烘焙入口和双节物理测试模型，支持在同一模型、同一动作上对比关节自由与锁定时的骨关键帧。[烘焙脚本](scripts/pe_bake.py) · [测试模型](tests/fixtures/two-link.pmx) · [实机回归](tests/native_fix_smoke.py)
+- 多个 MCP 客户端可以同时查询同一实例。命令行脚本重新连接或关闭自己的会话时，已有客户端可以继续查询其 Fix 任务。
+
 ## 0.2.1 开发版（未发布）
 
 - 从中文上游 v0.2.0-zh.1 的 52 个工具扩充到 56 个，增加 `preview_load_vmd`、`preview_play`、`preview_stop`、`preview_status`。
