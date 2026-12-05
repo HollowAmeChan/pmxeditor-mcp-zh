@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -18,12 +19,14 @@ namespace PmxMcp
             public long Bytes;
             public IntPtr ViewHandle;
             public DateTime SaveStarted;
+            public double RebuildSeconds, SaveSeconds, ValidatePublishSeconds;
         }
 
         private static readonly object Gate = new object();
         private static Job current;
         private static readonly Dictionary<string, Job> Jobs = new Dictionary<string, Job>();
         private static readonly Queue<string> JobOrder = new Queue<string>();
+        private const int MaxWaitMs = 1000;
 
         internal static void RequireIdle()
         {
@@ -38,12 +41,21 @@ namespace PmxMcp
                 "以原生 VMDView 菜单重新构建当前动作的 Fix 并另存为非物理 VMD。用 path 启动，"
                 + "随后仅传 job_id 查询。只创建新文件。若遇到需要确认的窗口，按返回的提示处理。",
                 Schema.Object(Json.Obj("path", Schema.Str("要创建的 .vmd 文件的绝对路径"),
-                    "job_id", Schema.Str("查询上次启动操作返回的编号"))), false,
+                    "job_id", Schema.Str("查询上次启动操作返回的编号"),
+                    "wait_ms", Schema.Int("查询时等待任务通知的最长毫秒数，0–1000，默认 0"))), false,
                 args =>
                 {
                     editor.RequireFileAccess();
                     bool poll = Json.Has(args, "job_id");
                     if (poll == Json.Has(args, "path")) throw new McpToolException("Pass exactly one of path or job_id.");
+                    int waitMs = 0;
+                    if (args.ContainsKey("wait_ms"))
+                    {
+                        object value = args["wait_ms"];
+                        if (!poll || !(value is int) || (int)value < 0 || (int)value > MaxWaitMs)
+                            throw new McpToolException("wait_ms requires job_id and an integer from 0 to 1000.");
+                        waitMs = (int)value;
+                    }
                     if (poll)
                     {
                         lock (Gate)
@@ -51,6 +63,8 @@ namespace PmxMcp
                             Job known;
                             if (!Jobs.TryGetValue(Json.Str(args, "job_id", ""), out known))
                                 throw new McpToolException("Unknown Fix export job.");
+                            if (waitMs > 0 && known.Status != "completed" && known.Status != "failed")
+                                System.Threading.Monitor.Wait(Gate, waitMs);
                             return Snapshot(known);
                         }
                     }
@@ -112,12 +126,22 @@ namespace PmxMcp
             }
             return Json.Obj("job_id", j.Id, "status", j.Status, "path", j.Output, "message", j.Message,
                 "staging_path", j.Status == "awaiting_dialog" ? j.Staging : null,
+                "max_wait_ms", MaxWaitMs, "native_timings_seconds", j.Status == "completed" ?
+                    Json.Obj("rebuild", j.RebuildSeconds, "save", j.SaveSeconds,
+                        "validate_publish", j.ValidatePublishSeconds) : null,
                 "bytes", j.Bytes, "bone_key_count", j.Keys);
         }
 
         private static void Update(Job job, string status, string message)
         {
-            lock (Gate) { job.Status = status; job.Message = message; }
+            lock (Gate)
+            {
+                bool changed = status != job.Status;
+                job.Status = status;
+                job.Message = message;
+                if (changed && (status == "failed" || status == "awaiting_dialog"))
+                    System.Threading.Monitor.PulseAll(Gate);
+            }
         }
 
         private static Form FindView()
@@ -190,19 +214,34 @@ namespace PmxMcp
                 if (playback.Checked) playback.PerformClick();
                 if (playback.Checked) throw new McpToolException("Could not leave the previous Fix playback.");
                 Update(job, "rebuilding", null);
+                var clock = Stopwatch.StartNew();
                 rebuild.PerformClick();
+                double rebuildSeconds = clock.Elapsed.TotalSeconds;
                 if (view.IsDisposed || !playback.Checked)
                     throw new McpToolException("VMDView did not enable Fix playback after rebuilding.");
                 if (File.Exists(job.Staging)) throw new IOException("Temporary output already exists.");
                 ownStaging = true;
                 lock (Gate) { job.ViewHandle = view.Handle; job.SaveStarted = DateTime.UtcNow; job.Status = "exporting"; }
+                clock.Restart();
                 using (var dialogs = new SaveDialogs(view, job)) save.PerformClick();
+                double saveSeconds = clock.Elapsed.TotalSeconds;
+                clock.Restart();
                 if (!File.Exists(job.Staging))
                     throw new McpToolException("Native export was cancelled or did not create the requested temporary file.");
                 long bytes;
                 uint keys = CheckVmd(job.Staging, out bytes);
                 File.Move(job.Staging, job.Output);
-                lock (Gate) { job.Keys = keys; job.Bytes = bytes; job.Status = "completed"; job.Message = null; }
+                lock (Gate)
+                {
+                    job.Keys = keys;
+                    job.Bytes = bytes;
+                    job.RebuildSeconds = rebuildSeconds;
+                    job.SaveSeconds = saveSeconds;
+                    job.ValidatePublishSeconds = clock.Elapsed.TotalSeconds;
+                    job.Status = "completed";
+                    job.Message = null;
+                    System.Threading.Monitor.PulseAll(Gate);
+                }
             }
             catch (Exception ex) { Update(job, "failed", ex.GetBaseException().Message); }
             finally
@@ -283,7 +322,7 @@ namespace PmxMcp
             {
                 this.view = view;
                 this.job = job;
-                timer.Interval = 200;
+                timer.Interval = 40;
                 timer.Tick += Tick;
                 timer.Start();
             }
@@ -327,9 +366,10 @@ namespace PmxMcp
                     int buttonCount = 0;
                     EnumChildWindows(h, delegate(IntPtr c, IntPtr unusedChild)
                     {
-                        if (Class(c) == "Static") body += TextOf(c);
-                        if (Class(c) == "Edit" && IsWindowVisible(c) && IsFileNameField(h, c)) edit = c;
-                        if (Class(c) == "Button" && IsWindowVisible(c))
+                        string type = Class(c);
+                        if (type == "Static") body += TextOf(c);
+                        if (type == "Edit" && IsWindowVisible(c) && IsFileNameField(h, c)) edit = c;
+                        if (type == "Button" && IsWindowVisible(c))
                         {
                             onlyButton = c;
                             ++buttonCount;
@@ -391,7 +431,13 @@ namespace PmxMcp
             }
 
             private static string Class(IntPtr h) { var s = new StringBuilder(80); GetClassName(h, s, s.Capacity); return s.ToString(); }
-            private static string TextOf(IntPtr h) { var s = new StringBuilder(32768); GetWindowText(h, s, s.Capacity); return s.ToString(); }
+            private static string TextOf(IntPtr h)
+            {
+                int size = Math.Min(32767, GetWindowTextLength(h));
+                var s = new StringBuilder(size + 1);
+                GetWindowText(h, s, s.Capacity);
+                return s.ToString();
+            }
             private delegate bool EnumProc(IntPtr h, IntPtr state);
             [DllImport("user32.dll")] private static extern bool EnumThreadWindows(uint id, EnumProc proc, IntPtr state);
             [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
@@ -403,6 +449,7 @@ namespace PmxMcp
             [DllImport("user32.dll")] private static extern bool IsWindowEnabled(IntPtr h);
             [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr h);
             [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetWindowText(IntPtr h, StringBuilder text, int count);
+            [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetWindowTextLength(IntPtr h);
             [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetClassName(IntPtr h, StringBuilder text, int count);
             [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern bool SetWindowText(IntPtr h, string text);
             [DllImport("user32.dll")] private static extern bool PostMessage(IntPtr h, int msg, IntPtr w, IntPtr l);

@@ -6,7 +6,7 @@
 戻り値は MCP の `content` (テキスト) と `structuredContent` (同じ内容の JSON オブジェクト) の両方で返します。
 `capture_viewport` のみ画像コンテンツを返します。
 
-0.3.0 开发版共有 62 个 MCP 工具，在 0.2.1 的 56 个工具上增加了批量物理参数编辑、原生时间轴读写、Fix 导出和 VMD 骨轨道读取。
+0.3.1 开发版共有 62 个 MCP 工具，包含批量物理参数编辑、原生时间轴读写、Fix 导出和 VMD 骨轨道读取。
 
 ---
 
@@ -705,7 +705,7 @@ Moves the PmxView camera. Pass position and target as [x, y, z]; up defaults to 
 | `preview_load_vmd` | `path` 必填，指向本机已有的 `.vmd` 文件的绝对路径 | `allowWrite` 和 `allowFileAccess` | `view_open: true` 和本次载入的 `motion` 路径 |
 | `preview_play` | 无 | `allowWrite` | `command_sent: "play"` 和 `view_open` |
 | `preview_stop` | 无 | `allowWrite` | `command_sent: "stop"` 和 `view_open` |
-| `preview_status` | 无 | 只读 | 布尔值 `view_open` |
+| `preview_status` | 无 | 只读 | 布尔值 `view_open` 和宿主 PE 进程号 `process_id` |
 
 播放和停止要求 VMDView 已打开。`command_sent` 表示指令已发出，`view_open` 反映窗口状态。`capture_viewport` 的截图来源是模型编辑窗口 PmxView。
 
@@ -724,9 +724,10 @@ Moves the PmxView camera. Pass position and target as [x, y, z]; up defaults to 
 | 参数 | 类型 | 含义 |
 | --- | --- | --- |
 | `path` | string | 目标 VMD 的绝对路径。目录须存在，文件名须为新的 `.vmd`。 |
-| `job_id` | string | 单独传入上次启动返回的编号，查询同一任务。查询只需要文件访问权限。 |
+| `job_id` | string | 使用启动时返回的编号查询任务。查询只需要文件访问权限。 |
+| `wait_ms` | integer | 配合 `job_id` 使用。可等待任务通知 0 到 1000 毫秒，默认立即返回。 |
 
-一次调用只传其中一项。返回 `job_id`、`status`、`path`、`message`、`staging_path`、`bytes` 和 `bone_key_count`。轮询至 `completed` 或 `failed`。中间状态包括 `queued`、`rebuilding`、`exporting`、`awaiting_dialog`。若出现 `awaiting_dialog`，查看原生窗口及返回的 `message`；若窗口询问文件名，使用返回的 `staging_path`。成功发布时可用文件大小和骨键总数检查输出。[命令行入口](../scripts/pe_bake.py) · [物理测试说明](PHYSICS.md)
+用 `path` 启动，用 `job_id` 查询。返回 `job_id`、`status`、`path`、`message`、`staging_path`、`bytes` 和 `bone_key_count`。客户端可以按 `max_wait_ms` 等待任务通知，直到 `completed` 或 `failed`。中间状态包括 `queued`、`rebuilding`、`exporting`、`awaiting_dialog`。若出现 `awaiting_dialog`，查看原生窗口及返回的 `message`。若窗口询问文件名，使用 `staging_path`。成功结果的 `native_timings_seconds` 给出重算、保存和校验发布耗时。[命令行入口](../scripts/pe_bake.py) · [物理测试说明](PHYSICS.md)
 
 ## VMD 文件里的骨骼轨道
 

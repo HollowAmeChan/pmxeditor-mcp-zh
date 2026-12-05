@@ -1,0 +1,23 @@
+{
+  "free": null,
+  "locked": {"joints": [
+    {"index": 0, "angle_low": [-0.0, -0.0, -0.0], "angle_high": [0.0, 0.0, 0.0]},
+    {"index": 1, "angle_low": [-0.0, -0.0, -0.0], "angle_high": [0.0, 0.0, 0.0]},
+    {"index": 2, "angle_low": [-0.0, -0.0, -0.0], "angle_high": [0.0, 0.0, 0.0]}
+  ]},
+  "narrow": {"joints": [
+    {"index": 0, "angle_low": [-0.0, -0.0, -0.15], "angle_high": [0.0, 0.0, 0.15]},
+    {"index": 1, "angle_low": [-0.0, -0.0, -0.15], "angle_high": [0.0, 0.0, 0.15]},
+    {"index": 2, "angle_low": [-0.0, -0.0, -0.15], "angle_high": [0.0, 0.0, 0.15]}
+  ]},
+  "medium": {"joints": [
+    {"index": 0, "angle_low": [-0.0, -0.0, -0.45], "angle_high": [0.0, 0.0, 0.45]},
+    {"index": 1, "angle_low": [-0.0, -0.0, -0.45], "angle_high": [0.0, 0.0, 0.45]},
+    {"index": 2, "angle_low": [-0.0, -0.0, -0.45], "angle_high": [0.0, 0.0, 0.45]}
+  ]},
+  "wide": {"joints": [
+    {"index": 0, "angle_low": [-0.0, -0.0, -0.9], "angle_high": [0.0, 0.0, 0.9]},
+    {"index": 1, "angle_low": [-0.0, -0.0, -0.9], "angle_high": [0.0, 0.0, 0.9]},
+    {"index": 2, "angle_low": [-0.0, -0.0, -0.9], "angle_high": [0.0, 0.0, 0.9]}
+  ]}
+}

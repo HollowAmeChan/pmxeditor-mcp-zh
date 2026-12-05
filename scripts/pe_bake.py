@@ -21,11 +21,16 @@ def bake(model, motion, output, parameters=None, timeout=300):
         raise FileExistsError(output)
     if not output.parent.is_dir():
         raise FileNotFoundError(output.parent)
+    started = time.monotonic()
     mcp.start()
+    connected = time.monotonic()
     call("open_model", path=str(model))
+    opened = time.monotonic()
     if parameters is not None:
         call("set_physics_batch", **parameters)
+    patched = time.monotonic()
     call("preview_load_vmd", path=str(motion))
+    loaded = time.monotonic()
     job = call("preview_export_fix", path=str(output))
     job_id = job["job_id"]
     deadline = time.monotonic() + timeout
@@ -36,12 +41,27 @@ def bake(model, motion, output, parameters=None, timeout=300):
             if job.get("staging_path"):
                 print(job["staging_path"], file=sys.stderr)
             last_status = job["status"]
-        if time.monotonic() >= deadline:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
             raise TimeoutError(f"Stopped waiting. Check preview_export_fix with job_id {job_id}.")
-        time.sleep(.25)
-        job = call("preview_export_fix", job_id=job_id)
+        if job.get("max_wait_ms"):
+            wait_ms = min(job["max_wait_ms"], int(remaining * 1000))
+            job = call("preview_export_fix", job_id=job_id, wait_ms=wait_ms)
+        else:
+            # Older plugins only support immediate status queries.
+            time.sleep(min(remaining, .25))
+            job = call("preview_export_fix", job_id=job_id)
     if job["status"] != "completed":
         raise RuntimeError(job.get("message") or "Fix export failed.")
+    finished = time.monotonic()
+    job["timings_seconds"] = {
+        "initialize": connected - started,
+        "open_model": opened - connected,
+        "apply_parameters": patched - opened if parameters is not None else 0.0,
+        "load_motion": loaded - patched,
+        "fix": finished - loaded,
+        "total": finished - started,
+    }
     return job
 
 

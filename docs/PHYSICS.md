@@ -32,16 +32,66 @@ JSON 中的索引来自当前 PMX。以下示例只改一颗刚体和一条 Join
 
 `preview_seek_frame` 适合定位画面。带历史状态的物理比较应从相同初始条件重算整段。VMDView 的物理演算需开启。Fix 工具使用 PE 0.2.7.3 自带的日文菜单和系统另存窗口；遇到未识别的模态对话框时，客户端可通过同一 `job_id` 查看提示。CLI 超时只表示客户端停止等待，可以继续轮询任务。
 
-## 检查导出的确是物理轨迹
+## 三节骨分别怎样运动
 
-仓库自带的 `tests/fixtures/two-link.pmx` 是一条合成的两节骨链，有两片三角形、一个固定刚体、两个动态刚体和两条 Joint。碰撞关闭。验收脚本自行生成 89 帧动作，只在根骨写入六个旋转键。脚本用原始关节设置和双关节零角度限位各导出一次，并在两份 Fix 中检查末节骨的 89 个关键帧和姿态差。
+随附试件有一个固定根和近、中、末三节可动骨。输入 VMD 只在根骨写六个旋转键，导出后每节可动骨各有 89 个键。分别用默认关节限位和零角度限位烘焙，近、中、末三节的最大局部旋转差依次为 63.09°（第 31 帧）、47.01°（第 47 帧）和 23.57°（第 3 帧）。前 20 帧根骨静止，早期差异包含默认重力下的初始沉降。图中自由端取末段同一个蒙皮顶点。[测试模型](../tests/fixtures/three-link.pmx) · [根骨动作](../tests/fixtures/three-link-drive.vmd)
+
+![近端、中段、末段的转角和自由端间距](media/native-three-link.webp)
+
+## 同一动作下五组无碰撞参数，一次 Fix
+
+五链试件有五套独立的锚点、刚体和 Joint，全部跟随同一个动画根。可动骨各自命名为 `freeA…C`、`lockedA…C` 等。PE 一次计算五组限位并导出 1,341 个键（固定根 6 个，15 根动态骨各 89 个）。前期筛选无碰撞限位可用这个试件。裙摆横向 Joint、角色碰撞体、不同动作等需要保留各自完整的测试环境，可按下节在独立 PE 中并行比较。[五链模型](../tests/fixtures/three-link-five-cases.pmx) · [参数表](../tests/fixtures/three-link-cases.json)
 
 ```powershell
-py -3 tests/native_fix_smoke.py --output-dir native-two-link
+$f = "tests/fixtures"
+$env:PMX_MCP_PORT = "38871"  # 改为运行中测试实例的端口
+py -3 scripts/pe_bake.py "$f/three-link-five-cases.pmx" "$f/three-link-drive.vmd" packed.vmd
 ```
 
-新目录中会留下输入 `drive.vmd`、原始参数的 `free.vmd` 和收紧限位的 `locked.vmd`。本机 0273 试件的每次导出都含 184 个骨键（根骨 6 个，两节各 89 个），末节局部旋转差在第 25 帧达 41.39°。这一试件用于验证参数会传递到实际烘焙结果。采集参数规律时，应另行控制总长度、总质量、驱动、预热时间和物理步长。
+改限位后，运行 `py -3 tests/fixtures/build_three_link.py --cases cases.json --output sweep.pmx` 生成新试件。以下命令用五份独立烘焙结果作参照，逐节复核刚才的 `packed.vmd`。校验直接从磁盘读回数据。
 
-下图按帧重放两份原生 Fix。左侧显示链条姿态，右侧显示末端位置和末节局部旋转。前 20 帧根骨静止，期间的摆动包含重力下的初始沉降。
+```powershell
+py -3 scripts/pe_bake_batch.py "$f/three-link.pmx" "$f/three-link-drive.vmd" "$f/three-link-cases.json" serial --ports 38871
+py -3 tests/native_fix_smoke.py --verify-dir serial --drive "$f/three-link-drive.vmd" --verify-packed packed.vmd
+```
 
-![原生 PE 两节骨链的关节限位对照](media/native-two-link.webp)
+## 五个 PE 同时验证
+
+在仓库根目录运行以下命令。启动器从本机安装中复制 PE 运行库和内置绘图资源，各实例使用独立的插件配置、进程和端口。默认端口为 38871 到 38875，可用 `-Ports` 指定其他空闲端口。每个任务从磁盘重新打开模型，避免继承上一组的编辑或模拟状态。
+
+```powershell
+$pool = Join-Path $env:LOCALAPPDATA "PmxMcpWorkers"
+./scripts/pe_workers.ps1 -PmxEditorPath "C:\Tools\PmxEditor_0273" -PoolPath $pool
+$f = "tests/fixtures"
+py -3 scripts/pe_bake_batch.py "$f/three-link.pmx" "$f/three-link-drive.vmd" "$f/three-link-cases.json" parallel --ports 38871 38872 38873 38874 38875 --compare-with serial
+./scripts/pe_workers.ps1 -PoolPath $pool -Stop
+```
+
+其中 `--compare-with serial` 读取前一步生成的参照目录，按整个 VMD 文件比对 SHA-256。首次独立烘焙时可省略该选项。每个输出目录的 `batch.json` 记录任务使用的端口、起止时间、关键帧数、哈希和分阶段耗时。
+
+| 同一段 89 帧动作、五组关节限位 | 三轮整批耗时（秒） | 中位数 |
+| --- | --- | --- |
+| 单实例，五次 Fix | 5.16 / 5.51 / 6.01 | 5.51 秒 |
+| 五个实例各做一次 Fix | 3.95 / 4.10 / 4.13 | 4.10 秒 |
+| 单实例、五条独立链做一次 Fix | 1.03 / 1.08 / 1.05 | 1.05 秒 |
+
+测试在本机原生 PE 0.2.7.3 x64 完成，先预热再轮换执行次序。计时从分派任务到 VMD 写盘及结果收集，包含 CLI 启动，PE 工作者已就绪。五实例组另含对参照文件计算哈希的开销。五链单次烘焙约为逐组串行的 5.25 倍速度。每轮 1,335 个动态骨关键帧的本地位移和四元数均逐值相等。单实例逐组导出时，原生保存耗时中位数为 0.65 秒，物理重算为 0.09 秒。把五个短试件放入一次导出对这组输入最省时间。
+
+## 五种末端质量 × 五种关节限位
+
+工作进程启动后，下列命令让五个 PE 分别设置末端刚体质量为 0.012、0.020、0.030、0.050、0.080。每个 PE 在一次 Fix 中计算五种限位。加上 `--serial-control` 会再运行 25 个独立串行对照，并将每节骨的全部局部变换与它们核对。
+
+```powershell
+py -3 scripts/pe_three_link_sweep.py first-sweep --ports 38871 38872 38873 38874 38875 --serial-control
+py -3 scripts/pe_three_link_sweep.py repeat-sweep --ports 38871 38872 38873 38874 38875 --compare-with first-sweep/serial
+```
+
+本机这轮的并行烘焙耗时 5.10 秒，25 次串行烘焙耗时 30.00 秒。五份并行烘焙覆盖 6,675 个动态骨关键帧，每个键的三维位移和四元数都与相应的串行结果相等。输出目录中的 `sweep.json` 包含各条件的最大误差、键数和耗时。
+
+同一动作下，这 25 条无碰撞试链也可以共用一个根，一次 Fix 全算完。在一个已启动的工作实例上运行：
+
+```powershell
+py -3 scripts/pe_three_link_sweep.py one-sweep --one-fix --ports 38871 --compare-with first-sweep/serial
+```
+
+`--one-fix` 会在结果目录生成含 75 根动态骨的 PMX、一个烘焙 VMD 和逐条件对照。三次烘焙耗时 1.443、1.457、1.367 秒，随后从磁盘读回并核对 25 份串行对照约需 0.016 秒。三轮中每一个动态骨键的三维位移和四元数都和各自的串行对照相等。对于共用动作且能够完全隔离的试链，这比启动多份原生保存对话框更快。

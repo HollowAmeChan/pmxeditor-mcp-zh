@@ -29,8 +29,12 @@ namespace PmxMcp
                 });
             registry.Add("preview_play", "播放已载入的 VMD。", Schema.None(), false, args => Command(editor, true));
             registry.Add("preview_stop", "停止当前 VMD 播放。", Schema.None(), false, args => Command(editor, false));
-            registry.Add("preview_status", "查询 VMDView 是否打开。", Schema.None(), true,
-                args => editor.Ui<object>(delegate { return Json.Obj("view_open", editor.Connector.View.PMDView.IsVmdViewBootup); }));
+            registry.Add("preview_status", "查询 VMDView 是否打开以及宿主 PE 的进程号。", Schema.None(), true,
+                args => editor.Ui<object>(delegate
+                {
+                    using (var process = System.Diagnostics.Process.GetCurrentProcess())
+                        return Json.Obj("view_open", editor.Connector.View.PMDView.IsVmdViewBootup, "process_id", process.Id);
+                }));
         }
 
         private static object Command(Editor editor, bool play)
