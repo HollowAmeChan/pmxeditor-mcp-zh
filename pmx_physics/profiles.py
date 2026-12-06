@@ -16,6 +16,8 @@ def profile(name, layout=None):
         return import_module(PROFILES[name][2]+".sparse_profile")
     if name == "long_hair" and layout == "card_balance":
         return import_module(PROFILES[name][2]+".balance_profile")
+    if name == "long_hair" and layout == "depth":
+        return import_module(PROFILES[name][2]+".depth_profile")
     return import_module(PROFILES[name][2])
 
 

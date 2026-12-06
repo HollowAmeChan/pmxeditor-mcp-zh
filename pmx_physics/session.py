@@ -82,16 +82,19 @@ def setup(args,folder):
         layout=args.strands or (current.get("layout","linked") if current else "sparse")
         if layout=="card_balance":
             raise ValueError("请用 balance-cards 继续此碎发会话，或用 refine 细选。")
-        if layout=="linked" and args.lift_support:
+        if layout in ("linked","depth") and args.lift_support:
             raise ValueError("--lift-support 适用于 sparse 或 independent 逐束装配。")
-        if layout!="sparse" and any(v is not None for v in (args.segments,args.card_segments,args.depth_pins)):
-            raise ValueError("指定物理段数或深度挂点时请使用 --strands sparse。")
+        if layout not in ("sparse","depth") and any(v is not None for v in (args.segments,args.card_segments,args.depth_pins)):
+            raise ValueError("指定物理段数或深度挂点时请使用 --strands sparse 或 depth。")
+        if layout!="depth" and any(v is not None for v in
+                                   (args.max_angle,args.return_rate,args.radius_ratio,args.angle_curve,args.return_curve)):
+            raise ValueError("指定角限、回正曲线或胶囊比例时请使用 --strands depth。")
     backend=profile(args.type,layout)
     chains,opts=backend.fit_options(args,path)
     config=dict(version=1,type=args.type,gravity=args.gravity,source=str(path),source_sha256=digest(path),chains=chains,options=opts,
                 motions=backend.motion_list(args.motion),grid=args.grid)
     config["input_versions"]=input_versions(backend,config["motions"])
-    if layout in ("independent","sparse"):
+    if layout in ("independent","sparse","depth"):
         config["layout"]=layout
     if current is not None:
         if current.get("layout")!=config.get("layout") or any(current.get(k)!=v for k,v in config.items()):
@@ -170,7 +173,8 @@ def review(folder,cfg,pick,workers):
 
 def run_round(folder,cfg,size,workers,parent=None,*,review_from=None):
     backend=profile(cfg["type"],cfg.get("layout"))
-    rt=backend.preview.runtime_check()
+    preview=backend.preview_for(cfg["options"]) if hasattr(backend,"preview_for") else backend.preview
+    rt=preview.runtime_check()
     if not rt["ready"]:
         raise ValueError(rt["warning"])
     stage=1 if parent is None else 2
@@ -185,7 +189,7 @@ def run_round(folder,cfg,size,workers,parent=None,*,review_from=None):
     target.mkdir(exist_ok=True)
     receipt=target/"round.json"
     options=dict(cfg["options"],gravity=cfg["gravity"])
-    if cfg.get("layout") in ("sparse","card_balance"):
+    if cfg.get("layout") in ("sparse","card_balance","depth"):
         options["strand_bones"]=cfg["chains"]
     motions=cfg["motions"]
     if hasattr(backend,"prepare_motions"):
@@ -195,7 +199,7 @@ def run_round(folder,cfg,size,workers,parent=None,*,review_from=None):
         saved=read_json(receipt)
         media=saved["artifacts"]
         outputs=[media["comparison"],*media["motions"].values(),*(p for frames in media["stills"].values() for p in frames)]
-        if (saved.get("camera_version")==backend.preview.CAMERA_VERSION and saved.get("review_version")==review_version
+        if (saved.get("camera_version")==preview.CAMERA_VERSION and saved.get("review_version")==review_version
                 and all(Path(p).is_file() for p in outputs)):
             cfg["active"]=key
             write_json(folder/"session.json",cfg)
@@ -222,9 +226,9 @@ def run_round(folder,cfg,size,workers,parent=None,*,review_from=None):
             backend.rigging.build_model(folder/"template.pmx",pmx,cfg["chains"],cfg["preview_options"],p)
         views={}
         for i,m in enumerate(cfg["motions"]):
-            path=cache/f"view-v{backend.preview.CAMERA_VERSION}-{i}.json"
+            path=cache/f"view-v{preview.CAMERA_VERSION}-{i}.json"
             if not path.is_file():
-                write_json(path,backend.preview.measure_view(pmx,m["id"],options))
+                write_json(path,preview.measure_view(pmx,m["id"],options))
             views[m["id"]]=read_json(path)
         return cell,cache,pmx,views
 
@@ -237,8 +241,8 @@ def run_round(folder,cfg,size,workers,parent=None,*,review_from=None):
             stats=cache/f"motion-{i}.json"
             camera=cameras[m["id"]]
             result=read_json(stats) if stats.is_file() else {}
-            if not out.is_file() or result.get("camera")!=camera or result.get("camera_version")!=backend.preview.CAMERA_VERSION:
-                result=backend.preview.render(pmx,m["id"],out,dict(options,camera=camera))
+            if not out.is_file() or result.get("camera")!=camera or result.get("camera_version")!=preview.CAMERA_VERSION:
+                result=preview.render(pmx,m["id"],out,dict(options,camera=camera))
                 write_json(stats,result)
             files[m["id"]]=str(out)
             diagnostics[m["id"]]=result
@@ -260,13 +264,13 @@ def run_round(folder,cfg,size,workers,parent=None,*,review_from=None):
                 selected.append((cell,cache,pmx,views))
             prepared=selected
         previous=previous_round.get("cameras",{}) if previous_round else {}
-        cameras={m["id"]:backend.preview.merge_views([row[3][m["id"]] for row in prepared],previous.get(m["id"]))
+        cameras={m["id"]:preview.merge_views([row[3][m["id"]] for row in prepared],previous.get(m["id"]))
                  for m in cfg["motions"]}
         rendered=list(pool.map(solve,prepared))
     from .montage import make_montages
     media=make_montages(target,rendered,cfg["motions"],size,stage)
     media=json.loads(json.dumps(media,default=str,ensure_ascii=False))
-    result=dict(round=stage,size=size,type=cfg["type"],gravity=cfg["gravity"],cameras=cameras,camera_version=backend.preview.CAMERA_VERSION,selection=selection,cells=[{k:v for k,v in c.items() if k!="media"} for c in rendered],
+    result=dict(round=stage,size=size,type=cfg["type"],gravity=cfg["gravity"],cameras=cameras,camera_version=preview.CAMERA_VERSION,selection=selection,cells=[{k:v for k,v in c.items() if k!="media"} for c in rendered],
                 compared=motions,preview_surface=cfg["preview_options"].get("_picker_preview_surface","mesh"),
                 artifacts=media,next={"command":"refine" if stage==1 else "apply","session":str(folder),
                                       "pick":"<格号>","reason":backend.SELECTION_HINT})
