@@ -33,3 +33,5 @@ Saba、Bullet、GLM 和 spdlog 的授权文本在同目录 `licenses` 中。内�
 长发首筛每 0.3 秒记录发根、中段、发梢三个区域的蒙皮重心，转换到头骨局部坐标后比较四个动作。覆盖到骨链末端四分之一、且有至少三个采样顶点的发束进入签名。只有辅助骨链带少量根部权重时，工具另行测量末骨尾端位移。全部发束都缺少可采样的发梢时，使用各链的骨轨迹。
 
 每侧的 `surface_tips`、`bone_tips` 分别记录两类发束数量。`tip_peak_rms` 是该侧可见发束中最大的发梢蒙皮位移 RMS 峰值，`tip_rotation_deg` 记录可见发束末骨相对头骨与首帧的最大转角，`last_half_second_speed_rms` 记录末半秒相对头部的发梢速度 RMS。`bone_tip_peak` 等字段单独记录只有辅助骨端可以测量的发束。
+
+碎发对照用同一脚本的 `-CardBalance` 构建 `dist/long-hair-cards-preview.exe`。该版本读完整的主发和碎发原骨编号，将实际蒙皮碎发着为橙色。

@@ -56,6 +56,8 @@ def _frame(folder, cells, size, round_number, label):
     prefix = PAD + int(pen.textlength(round_label, font=heading)) + 32
     text = _fit_label(pen, label, heading, width-prefix-PAD)
     pen.text((prefix,11),text,font=heading,fill="white")
+    if cells[0].get("legend"):
+        pen.text((width-PAD, 14), cells[0]["legend"], font=caption, fill="white", anchor="rt")
     slots=[]
     for i,cell in enumerate(cells):
         row,col=divmod(i,size)
@@ -82,7 +84,7 @@ def _frame(folder, cells, size, round_number, label):
             pen.rounded_rectangle((left+4,top+3,left+47,top+30),radius=4,fill="#385840")
             pen.text((left+25,top+16),label,font=numeric,fill="white",anchor="mm")
             labels = cell.get("axis_labels", params.keys())
-            values = "     ".join(f"{key} {number:.2f}" for key, number in zip(labels, params.values()))
+            values = cell.get("caption") or "     ".join(f"{key} {number:.2f}" for key, number in zip(labels, params.values()))
             pen.text((left+57,top+4),values,font=caption,fill="#254331")
         y=top+caption_height
         pen.rectangle((left,y,left+WIDTH-1,y+HEIGHT-1),fill=(0,0,0,0))

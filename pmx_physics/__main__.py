@@ -40,6 +40,17 @@ def parser(argv):
         configure_parser(selected.type,start)
     start.add_argument("--motion",action="append",help="动作 ID 或本地 VMD 路径，可重复，默认全部预设")
     start.add_argument("--gravity",type=float,choices=[0.,98.],default=98.,help="预览世界重力，不写入 PMX")
+    balance=sub.add_parser("balance-cards",help="固定所选主发参数，另开会话比较碎发段数和回弹")
+    balance.add_argument("session",type=Path,help="已有的逐束稀疏长发会话")
+    balance.add_argument("--pick",required=True,help="当前轮中要固定的主发参数格号")
+    balance.add_argument("--out-session",type=Path,required=True)
+    balance.add_argument("--segments",type=int,help="主发物理段数，默认沿用原会话")
+    balance.add_argument("--card-counts",type=int,nargs=3,metavar=("LEFT","MIDDLE","RIGHT"),
+                         help="碎发各列的段数上限，默认按最长链取 3/8/15 段")
+    balance.add_argument("--recovery-mode",choices=("position","angular"),default="position",
+                         help="position 将各段拉回挂点坐标下的原位置，angular 单独比较局部角弹簧")
+    balance.add_argument("--recoveries",type=float,nargs=3,metavar=("TOP","MIDDLE","BOTTOM"),
+                         help="0 为原弹簧，正数是相对同深度主发的名义回弹频率倍率")
     refine=sub.add_parser("refine",help="围绕第一轮选中的格号生成第二轮")
     refine.add_argument("session",type=Path)
     refine.add_argument("--pick",required=True)
@@ -49,7 +60,7 @@ def parser(argv):
     review.add_argument("--pick",required=True,help="第二轮选中的格号，例如 C1")
     for p in (start,refine):
         p.add_argument("--grid",type=int,choices=[2,3,4],default=3 if p is start else None)
-    for p in (start,refine,review):
+    for p in (start,refine,review,balance):
         p.add_argument("--workers",type=int,choices=range(1,17),default=5,metavar="1..16")
     show=sub.add_parser("show",help="读取已生成的矩阵、关键帧、指标和下一步")
     show.add_argument("session",type=Path)
@@ -90,6 +101,14 @@ def execute(args):
     folder=args.session.resolve()
     if cmd!="start" and not (folder/"session.json").is_file():
         raise ValueError("找不到选型会话。")
+    if cmd=="balance-cards":
+        from .backends.long_hair import balance_profile
+        target=args.out_session.resolve()
+        if target==folder:
+            raise ValueError("请用 --out-session 指定单独的碎发比较目录。")
+        with session.lock_session(target):
+            cfg=balance_profile.setup(folder,target,args)
+            return session.run_round(target,cfg,3,args.workers)
     if cmd=="show":
         cfg=session.read_json(folder/"session.json")
         if not cfg.get("active"):

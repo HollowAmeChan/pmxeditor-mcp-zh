@@ -4,10 +4,11 @@ param(
     [string]$Prebuilt = '',
     [string]$BuildDirectory = '',
     [switch]$LongHair,
-    [switch]$SparseHair
+    [switch]$SparseHair,
+    [switch]$CardBalance
 )
 $ErrorActionPreference = 'Stop'
-$target = if ($SparseHair) { 'long-hair-sparse-preview' } elseif ($LongHair) { 'long-hair-preview' } else { 'skirt-preview' }
+$target = if ($CardBalance) { 'long-hair-cards-preview' } elseif ($SparseHair) { 'long-hair-sparse-preview' } elseif ($LongHair) { 'long-hair-preview' } else { 'skirt-preview' }
 if (-not $BuildDirectory) { $BuildDirectory = Join-Path $env:TEMP ("$target-native-build") }
 $command = Get-Command cmake -ErrorAction SilentlyContinue
 if ($command) { $cmake = $command.Source }
@@ -16,7 +17,7 @@ else {
     $cmake = & $vswhere -latest -products '*' -find 'Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe' | Select-Object -First 1
     if (-not $cmake) { throw '请安装 CMake 与 Visual Studio C++ x64 工具。' }
 }
-$argsConfigure = @('-S',$PSScriptRoot,'-B',$BuildDirectory,'-A','x64',"-DSABA=$Saba","-DBULLET=$Bullet","-DPREBUILT=$Prebuilt","-DLONG_HAIR=$([int]($LongHair -or $SparseHair))","-DSPARSE_HAIR=$([int]$SparseHair.IsPresent)")
+$argsConfigure = @('-S',$PSScriptRoot,'-B',$BuildDirectory,'-A','x64',"-DSABA=$Saba","-DBULLET=$Bullet","-DPREBUILT=$Prebuilt","-DLONG_HAIR=$([int]($LongHair -or $SparseHair -or $CardBalance))","-DSPARSE_HAIR=$([int]($SparseHair -or $CardBalance))","-DCARD_BALANCE=$([int]$CardBalance.IsPresent)")
 & $cmake @argsConfigure
 if ($LASTEXITCODE) { exit $LASTEXITCODE }
 & $cmake --build $BuildDirectory --config Release --parallel 4

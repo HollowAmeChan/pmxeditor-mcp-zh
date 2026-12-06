@@ -218,16 +218,27 @@ int wmain(int argc,wchar_t** argv) try {
     auto head=headReference(*model,pmx,strands);
     auto restHead=head->GetGlobalTransform(), inverseRestHead=glm::inverse(restHead);
     V rootCenter(0); float radius=0;
+    size_t mounts=strands.size();
+#ifdef CARD_BALANCE
+    int mainCount=std::stoi(argv[7]);
+    if(mainCount<=0 || size_t(mainCount)>=strands.size()) throw std::runtime_error("Expected both main and fine strands");
+    mounts=size_t(mainCount);
+#endif
     for(auto& entry:strands) {
         auto& s=entry.second;
         auto node=model->GetNodeManager()->GetMMDNode(size_t(s.bones.begin()->second));
         auto root=V(inverseRestHead * node->GetGlobalTransform()[3]);
         s.left=root.x>=0;
         s.color=s.left?V(94,110,180):V(66,148,144);
+#ifdef CARD_BALANCE
+        // The manifest lists the complete main strands first and fine cards last.
+        s.color=entry.first<mainCount ? V(122,148,157) : V(239,105,39);
+        if(entry.first>=mainCount) continue;
+#endif
         rootCenter+=root;
         radius=std::max(radius,glm::length(glm::vec2(root.x,root.z)));
     }
-    rootCenter/=float(strands.size());
+    rootCenter/=float(mounts);
     auto rest=model->GetPositions(); V low=rest[0],high=rest[0];
     for(size_t i=1;i<owners.size();++i) {low=glm::min(low,rest[i]);high=glm::max(high,rest[i]);}
     radius=std::max(radius*.86f,(high.y-low.y)*.065f);

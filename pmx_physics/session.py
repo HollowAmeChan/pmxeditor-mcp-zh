@@ -80,6 +80,8 @@ def setup(args,folder):
     layout=None
     if args.type=="long_hair":
         layout=args.strands or (current.get("layout","linked") if current else "sparse")
+        if layout=="card_balance":
+            raise ValueError("请用 balance-cards 继续此碎发会话，或用 refine 细选。")
         if layout=="linked" and args.lift_support:
             raise ValueError("--lift-support 适用于 sparse 或 independent 逐束装配。")
         if layout!="sparse" and any(v is not None for v in (args.segments,args.card_segments,args.depth_pins)):
@@ -128,6 +130,8 @@ def public_result(folder, result):
         response["optional_review"]=dict(command="review",session=str(folder),pick="<格号>")
     if "reference" in result:
         response["reference"]=result["reference"]
+    if "main_reference" in result:
+        response["main_reference"]=result["main_reference"]
     return response
 
 
@@ -181,7 +185,7 @@ def run_round(folder,cfg,size,workers,parent=None,*,review_from=None):
     target.mkdir(exist_ok=True)
     receipt=target/"round.json"
     options=dict(cfg["options"],gravity=cfg["gravity"])
-    if cfg.get("layout")=="sparse":
+    if cfg.get("layout") in ("sparse","card_balance"):
         options["strand_bones"]=cfg["chains"]
     motions=cfg["motions"]
     if hasattr(backend,"prepare_motions"):
@@ -204,6 +208,8 @@ def run_round(folder,cfg,size,workers,parent=None,*,review_from=None):
         if hasattr(backend,"first_round_pool"):
             seen+=backend.first_round_pool(cfg["grid"])
         cells=backend.review.pool(parent,seen)
+    elif hasattr(backend,"session_candidates"):
+        cells=backend.session_candidates(size,parent,cfg["options"])
     else:
         cells=backend.first_round_pool(size) if prescreen else backend.candidates(size,parent)
     def prepare(cell):
@@ -269,6 +275,8 @@ def run_round(folder,cfg,size,workers,parent=None,*,review_from=None):
         result["reference"]=dict(round=2,pick=parent["title"],cell="B2",source_round=review_from)
     if cfg.get("layout"):
         result["layout"]=cfg["layout"]
+    if "main_reference" in cfg:
+        result["main_reference"]=cfg["main_reference"]
     write_json(receipt,result)
     cfg["active"]=key
     write_json(folder/"session.json",cfg)

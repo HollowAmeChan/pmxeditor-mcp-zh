@@ -53,3 +53,17 @@ pmx-physics apply "衣摆选型" --pick B2 --out "角色-衣摆复核.pmx"
 - 每段内置 VMD 按模型骨架生成一次，保存在会话的 `drives/` 目录。在 PE 中可直接加载 `compared[].vmd` 给出的文件，复播相同的驱动动作。
 - 标准输出为 UTF-8 JSON。成功返回 `ok: true`；参数或解算错误返回 `ok: false`、`error` 和非零退出码。`show 会话目录` 可重读结果。先读 `artifacts.stills` 和 `artifacts.comparison`，再把所选格号传给下一条命令。`cells[].measurements` 附有位移与速度指标，用于辅助判断。
 - 当前支持 **PMX 2.0**。用 `apply` 指定新文件名，按所选格的参数导出完整模型。与输出模型同盘的贴图保留相对引用，跨盘的贴图会复制到新模型旁。导出后 `show` 返回 `applied.path` 和 `next: null`。新部件类型在 `pmx_physics/profiles.py` 注册。
+
+## 碎发与主发
+
+对已有的 `sparse` 长发会话，用 `balance-cards` 固定当前轮某一格的主发参数，另开碎发选型。主发段数默认沿用原会话，也可显式指定。
+
+```powershell
+pmx-physics balance-cards "双马尾选型" --pick B2 --segments 19 --card-counts 3 8 15 --out-session "碎发选型"
+pmx-physics refine "碎发选型" --pick B2
+pmx-physics apply "碎发选型" --pick B2 --out "角色-碎发试配.pmx"
+```
+
+橙色为原蒙皮碎发，灰蓝为主发。列改变碎发物理段数，行改变回正强度。第一行默认保留原纵向弹簧。默认 `position` 模式为各段质心增加三轴位置弹簧，使它在自己的挂点坐标中回到原位置，各段保持自由旋转。正倍率以同深度主段的名义回弹频率为参考，刚度等于该段最终质量乘以目标角频率的平方。也可用 `--recovery-mode angular` 仅比较原纵向关节的角弹簧。第一轮用 `--recoveries` 指定三档，第二轮围绕所选格细调。
+
+两种碎发模式都保留原蒙皮、原骨父级与发根位置。每束的物理解算从其直接父骨上的无碰撞运动学挂点取动画姿态，旋转由碎发自身解算，各节骨头的位置继续随原父骨。主发与碎发通过骨架继承挂点位置，碎发刚体独立于主发动力链。
