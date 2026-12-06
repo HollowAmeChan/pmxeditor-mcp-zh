@@ -2,6 +2,8 @@
 
 通过 MCP 读取和编辑 PMXEditor 中的模型，在原生 VMDView 中播放动作、查看当前帧、烘焙物理，并从导出的 VMD 读取骨骼运动。插件直接在 PMXEditor 内提供服务。
 
+需要让 AI 给模型配物理，可使用仓库里的独立命令 `pmx-physics`。它识别部件骨链，把候选在多个动作下排成同步矩阵，按格号细选第二轮，再将选定方案写入完整 PMX 副本。当前提供裙摆类型。[命令用法](docs/PMX-PHYSICS.md)
+
 本仓库基于简体中文分支 v0.2.0-zh.1，沿用日文上游 0.2.0 的 MIT 许可证。[中文分支](https://github.com/zhangyan453/pmxeditor-mcp-zh) · [日文上游](https://github.com/chiqurjin/PMXEditor_MCP_Plugin)
 
 > PMXEditor 是 極北P (kkhk22) 的著作物。本插件是**非官方**插件，与 PMXEditor 作者无关，请勿向 PMXEditor 作者反馈本插件的问题。

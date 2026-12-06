@@ -12,13 +12,13 @@ is not affiliated with, endorsed by, or supported by the author of PMX Editor.
 NOT REDISTRIBUTED HERE / 同梱していないもの
 -------------------------------------------
 
-This repository contains ONLY the plugin source and its build output
-(PmxMcpPlugin.dll). The following belong to the author of PMX Editor and are
+This repository includes the plugin, its build output (PmxMcpPlugin.dll),
+and the independent pmx-physics tool. The following PMX Editor components are
 NOT included and NOT redistributed here. They are referenced from your own
 PMX Editor installation at build time and at run time:
 
-本リポジトリに含まれるのはプラグインのソースとそのビルド成果物
-(PmxMcpPlugin.dll) のみです。以下は PMXエディタ作者様の著作物であり、同梱も
+本リポジトリにはプラグインのソースとビルド成果物 (PmxMcpPlugin.dll)、
+および独立した pmx-physics ツールを収録しています。以下の構成要素は同梱も
 再配布もしていません。ビルド時・実行時に、利用者自身の PMXエディタから参照します。
 
   - PmxEditor.exe / PmxEditor_x64.exe
@@ -68,3 +68,9 @@ VMD PREVIEW EXTENSION / 动作预览扩展
 Version 0.2.1 extends zhangyan453/pmxeditor-mcp-zh v0.2.0-zh.1 with VMDView
 preview commands. The plugin DLL for this version is built against the PMX
 Editor 0273 SDK. The MIT license and the credits above apply to this fork.
+
+PMX PHYSICS PREVIEW
+-------------------
+
+The Windows skirt preview engine uses Saba, Bullet, GLM, spdlog and fmt.
+Their license notices are in pmx_physics/backends/skirt/native/licenses.

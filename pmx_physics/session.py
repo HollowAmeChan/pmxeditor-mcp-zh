@@ -1,0 +1,239 @@
+"""Persistent two-round physics auditions. Each command can run in a fresh process."""
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+from hashlib import sha256
+import json
+import os
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from uuid import uuid4
+
+from .profiles import profile
+
+
+def read_json(path):
+    return json.loads(path.read_text(encoding="utf-8-sig"))
+
+
+def write_json(path,obj):
+    temp=path.with_name("."+uuid4().hex+".tmp")
+    try:
+        temp.write_text(json.dumps(obj,ensure_ascii=False,indent=2,allow_nan=False),encoding="utf8")
+        os.replace(temp,path)
+    finally:
+        temp.unlink(missing_ok=True)
+
+
+def digest(path):
+    checksum=sha256()
+    with path.open("rb") as f:
+        for chunk in iter(lambda:f.read(1024*1024), b""):
+            checksum.update(chunk)
+    return checksum.hexdigest()
+
+
+def input_versions(backend,motions):
+    paths=backend.input_files(motions)
+    return {key:digest(path) if path else None for key,path in paths.items()}
+
+
+def validate_inputs(config,*,export=False):
+    backend=profile(config["type"])
+    if digest(Path(config["source"]))!=config["source_sha256"]:
+        raise ValueError("源 PMX 已更新，请重新建立会话。")
+    versions=config.get("input_versions",{})
+    if export:
+        valid=versions.get("fitting")==digest(Path(backend.rigging.__file__))
+    else:
+        valid=versions==input_versions(backend,config["motions"])
+    if not valid:
+        raise ValueError("物理工具版本或预览输入已变化，请用新的 --session 目录重新生成两轮比较。")
+
+
+@contextmanager
+def lock_session(folder):
+    folder.mkdir(parents=True,exist_ok=True)
+    # Process-scoped advisory lock also releases if an invocation is interrupted.
+    with (folder/".picker.lock").open("a+b") as f:
+        if f.tell()==0:
+            f.write(b"0")
+            f.flush()
+        f.seek(0)
+        try:
+            if os.name=="nt":
+                import msvcrt
+                msvcrt.locking(f.fileno(),msvcrt.LK_NBLCK,1)
+            else:
+                import fcntl
+                fcntl.flock(f.fileno(),fcntl.LOCK_EX|fcntl.LOCK_NB)
+        except OSError as e:
+            raise ValueError("另一个选型命令正在写此会话。") from e
+        yield
+
+
+def setup(args,folder):
+    path=args.model.resolve(strict=True)
+    backend=profile(args.type)
+    chains,opts=backend.fit_options(args,path)
+    config=dict(version=1,type=args.type,gravity=args.gravity,source=str(path),source_sha256=digest(path),chains=chains,options=opts,
+                motions=backend.motion_list(args.motion),grid=args.grid)
+    config["input_versions"]=input_versions(backend,config["motions"])
+    manifest=folder/"session.json"
+    if manifest.exists():
+        current=read_json(manifest)
+        if any(current.get(k)!=v for k,v in config.items()):
+            raise ValueError("这个会话已有其他模型或设置，请指定新的 --session 目录。")
+        if (folder/"template.pmx").is_file():
+            return current
+        config=current
+    elif any(x.name!=".picker.lock" and not (x.is_dir() and x.name.startswith(".preparing-")) for x in folder.iterdir()):
+        raise ValueError("新会话需要空目录。")
+    with TemporaryDirectory(dir=folder,prefix=".preparing-") as stage:
+        tmp=Path(stage)/"template.pmx"
+        cropped=backend.rigging.prepare_preview(path,tmp,chains,opts)
+        if digest(path)!=config["source_sha256"]:
+            raise ValueError("裁剪预览时源 PMX 发生了变化，请重试。")
+        config["preview_options"]=cropped
+        config.setdefault("active",None)
+        write_json(manifest,config)
+        os.replace(tmp,folder/"template.pmx")
+    return config
+
+
+def candidates(size,backend,parent=None):
+    span=.76 if parent is None else .76/(parent["size"]-1)
+    def values(key):
+        center=.5 if parent is None else parent["params"][key]
+        lower=min(center,span/2)
+        upper=min(1-center,span/2)
+        positions=[2*i/(size-1)-1 for i in range(size)]
+        return [round(center+t*(lower if t<0 else upper),6) for t in positions]
+    x_axis,y_axis=backend.AXES
+    return [dict(id=row*size+col,title=f"{chr(65+row)}{col+1}",row=row,col=col,
+                 params={x_axis:x,y_axis:y},axis_labels=backend.AXIS_LABELS)
+            for row,y in enumerate(values(y_axis)) for col,x in enumerate(values(x_axis))]
+
+
+def get_pick(result, pick):
+    cell=next((c for c in result["cells"] if c["title"]==pick.upper()),None)
+    if not cell:
+        raise ValueError(f"格号 {pick} 不存在，可选 "+", ".join(c["title"] for c in result["cells"]))
+    return cell
+
+
+def public_result(folder, result):
+    return dict(session=str(folder),round=result["round"],grid=result["size"],
+                type=result["type"],gravity=result["gravity"],compared=result["compared"],preview_surface=result["preview_surface"],
+                artifacts=result["artifacts"],cells=result["cells"],next=result["next"])
+
+
+def completed_export(folder,cfg):
+    path=folder/"applied.json"
+    if not path.is_file():
+        return None
+    receipt=read_json(path)
+    active=cfg.get("active")
+    key=receipt.get("round_key")
+    if not key and active and active.startswith(f"round-2-from-{receipt['first_pick']}-"):
+        cells=read_json(folder/active/"round.json")["cells"]
+        if any(c["title"]==receipt["pick"] and c["params"]==receipt["params"] for c in cells):
+            key=active
+    if not active or key!=active:
+        return None
+    output=Path(receipt["path"])
+    return receipt if output.is_file() and digest(output)==receipt["sha256"] else None
+
+
+def run_round(folder,cfg,size,workers,parent=None):
+    backend=profile(cfg["type"])
+    rt=backend.preview.runtime_check()
+    if not rt["ready"]:
+        raise ValueError(rt["warning"])
+    stage=1 if parent is None else 2
+    key="round-1" if not parent else f"round-2-from-{parent['title']}-{size}x{size}"
+    target=folder/key
+    target.mkdir(exist_ok=True)
+    receipt=target/"round.json"
+    if receipt.exists():
+        saved=read_json(receipt)
+        media=saved["artifacts"]
+        outputs=[media["comparison"],*media["motions"].values(),*(p for frames in media["stills"].values() for p in frames)]
+        if saved.get("camera_version")==backend.preview.CAMERA_VERSION and all(Path(p).is_file() for p in outputs):
+            cfg["active"]=key
+            write_json(folder/"session.json",cfg)
+            return public_result(folder,saved)
+    cells=candidates(size,backend,parent)
+    options=dict(cfg["options"],gravity=cfg["gravity"])
+    def prepare(cell):
+        p=cell["params"]
+        cache=folder/"candidates"/"_".join(f"{p[k]:.6f}" for k in backend.AXES)
+        cache.mkdir(parents=True,exist_ok=True)
+        pmx=cache/"candidate.pmx"
+        if not pmx.is_file():
+            backend.rigging.build_model(folder/"template.pmx",pmx,cfg["chains"],cfg["preview_options"],p)
+        views={}
+        for i,m in enumerate(cfg["motions"]):
+            path=cache/f"view-v{backend.preview.CAMERA_VERSION}-{i}.json"
+            if not path.is_file():
+                write_json(path,backend.preview.measure_view(pmx,m["id"],options))
+            views[m["id"]]=read_json(path)
+        return cell,cache,pmx,views
+
+    def solve(prepared):
+        cell,cache,pmx,_=prepared
+        files={}
+        diagnostics={}
+        for i,m in enumerate(cfg["motions"]):
+            out=cache/f"motion-{i}.mp4"
+            stats=cache/f"motion-{i}.json"
+            camera=cameras[m["id"]]
+            result=read_json(stats) if stats.is_file() else {}
+            if not out.is_file() or result.get("camera")!=camera or result.get("camera_version")!=backend.preview.CAMERA_VERSION:
+                result=backend.preview.render(pmx,m["id"],out,dict(options,camera=camera))
+                write_json(stats,result)
+            files[m["id"]]=str(out)
+            diagnostics[m["id"]]=result
+        return dict(cell,media=files,measurements=diagnostics)
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        prepared=list(pool.map(prepare,cells))
+        previous={}
+        first_receipt=folder/"round-1/round.json"
+        if parent and first_receipt.is_file():
+            previous=read_json(first_receipt).get("cameras",{})
+        cameras={m["id"]:backend.preview.merge_views([row[3][m["id"]] for row in prepared],previous.get(m["id"]))
+                 for m in cfg["motions"]}
+        rendered=list(pool.map(solve,prepared))
+    from .montage import make_montages
+    media=make_montages(target,rendered,cfg["motions"],size,stage)
+    media=json.loads(json.dumps(media,default=str,ensure_ascii=False))
+    result=dict(round=stage,size=size,type=cfg["type"],gravity=cfg["gravity"],cameras=cameras,camera_version=backend.preview.CAMERA_VERSION,cells=[{k:v for k,v in c.items() if k!="media"} for c in rendered],
+                compared=cfg["motions"],preview_surface=cfg["preview_options"].get("_picker_preview_surface","mesh"),
+                artifacts=media,next={"command":"refine" if stage==1 else "apply","session":str(folder),
+                                      "pick":"<格号>","reason":backend.SELECTION_HINT})
+    write_json(receipt,result)
+    cfg["active"]=key
+    write_json(folder/"session.json",cfg)
+    return public_result(folder,result)
+
+
+def apply(folder,cfg,pick,out):
+    if not cfg.get("active") or not cfg["active"].startswith("round-2-"):
+        raise ValueError("先用 refine 选择首轮格号，再应用第二轮选择。")
+    result=read_json(folder/cfg["active"]/"round.json")
+    choice=get_pick(result,pick)
+    src=Path(cfg["source"])
+    validate_inputs(cfg,export=True)
+    target=(out or src.with_name(src.stem+"_物理选型.pmx")).resolve()
+    if target.suffix.lower()!=".pmx" or target==src:
+        raise ValueError("目标必须是新 .pmx 文件，原模型和已有文件不能覆盖。")
+    if target.exists():
+        receipt=completed_export(folder,cfg)
+        if receipt and Path(receipt["path"])==target and receipt["pick"]==choice["title"]:
+            return receipt
+        raise ValueError("目标文件已存在，请使用新的输出路径。")
+    report=profile(cfg["type"]).rigging.build_model(src,target,cfg["chains"],cfg["options"],choice["params"])
+    receipt=dict(session=str(folder),source=str(src),path=str(target),round=2,round_key=cfg["active"],
+                 first_pick=cfg["active"].split("-")[3],pick=choice["title"],params=choice["params"],
+                 physics=report,sha256=digest(target))
+    write_json(folder/"applied.json",receipt)
+    return receipt
