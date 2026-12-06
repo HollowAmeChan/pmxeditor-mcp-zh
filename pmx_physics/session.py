@@ -38,7 +38,7 @@ def input_versions(backend,motions):
 
 
 def validate_inputs(config,*,export=False):
-    backend=profile(config["type"])
+    backend=profile(config["type"],config.get("layout"))
     if digest(Path(config["source"]))!=config["source_sha256"]:
         raise ValueError("源 PMX 已更新，请重新建立会话。")
     versions=config.get("input_versions",{})
@@ -75,15 +75,22 @@ def lock_session(folder):
 
 def setup(args,folder):
     path=args.model.resolve(strict=True)
-    backend=profile(args.type)
+    manifest=folder/"session.json"
+    current=read_json(manifest) if manifest.exists() else None
+    layout=None
+    if args.type=="long_hair":
+        layout=args.strands or (current.get("layout","linked") if current else "independent")
+        if layout=="linked" and args.lift_support:
+            raise ValueError("--lift-support 适用于 independent 逐束装配。")
+    backend=profile(args.type,layout)
     chains,opts=backend.fit_options(args,path)
     config=dict(version=1,type=args.type,gravity=args.gravity,source=str(path),source_sha256=digest(path),chains=chains,options=opts,
                 motions=backend.motion_list(args.motion),grid=args.grid)
     config["input_versions"]=input_versions(backend,config["motions"])
-    manifest=folder/"session.json"
-    if manifest.exists():
-        current=read_json(manifest)
-        if any(current.get(k)!=v for k,v in config.items()):
+    if layout=="independent":
+        config["layout"]=layout
+    if current is not None:
+        if current.get("layout")!=config.get("layout") or any(current.get(k)!=v for k,v in config.items()):
             raise ValueError("这个会话已有其他模型或设置，请指定新的 --session 目录。")
         if (folder/"template.pmx").is_file():
             return current
@@ -113,7 +120,9 @@ def public_result(folder, result):
     response=dict(session=str(folder),round=result["round"],grid=result["size"],
                   type=result["type"],gravity=result["gravity"],compared=result["compared"],preview_surface=result["preview_surface"],
                   artifacts=result["artifacts"],cells=result["cells"],selection=result.get("selection"),next=result["next"])
-    if result["round"]==2 and hasattr(profile(result["type"]),"review"):
+    if "layout" in result:
+        response["layout"]=result["layout"]
+    if result["round"]==2 and hasattr(profile(result["type"],result.get("layout")),"review"):
         response["optional_review"]=dict(command="review",session=str(folder),pick="<格号>")
     if "reference" in result:
         response["reference"]=result["reference"]
@@ -148,13 +157,13 @@ def review(folder,cfg,pick,workers):
         current=read_json(folder/active/"round.json")
     if current["round"]!=2:
         raise ValueError("请先完成第二轮，再用该轮格号进行复核。")
-    if not hasattr(profile(cfg["type"]),"review"):
+    if not hasattr(profile(cfg["type"],cfg.get("layout")),"review"):
         raise ValueError("所选部件类型尚不支持跨范围复核。")
     return run_round(folder,cfg,3,workers,get_pick(current,pick),review_from=active)
 
 
 def run_round(folder,cfg,size,workers,parent=None,*,review_from=None):
-    backend=profile(cfg["type"])
+    backend=profile(cfg["type"],cfg.get("layout"))
     rt=backend.preview.runtime_check()
     if not rt["ready"]:
         raise ValueError(rt["warning"])
@@ -254,6 +263,8 @@ def run_round(folder,cfg,size,workers,parent=None,*,review_from=None):
     if review_from:
         result["review_version"]=review_version
         result["reference"]=dict(round=2,pick=parent["title"],cell="B2",source_round=review_from)
+    if cfg.get("layout"):
+        result["layout"]=cfg["layout"]
     write_json(receipt,result)
     cfg["active"]=key
     write_json(folder/"session.json",cfg)
@@ -277,7 +288,7 @@ def apply(folder,cfg,pick,out):
         if receipt and Path(receipt["path"])==target and receipt["pick"]==choice["title"]:
             return receipt
         raise ValueError("目标文件已存在，请使用新的输出路径。")
-    report=profile(cfg["type"]).rigging.build_model(src,target,cfg["chains"],cfg["options"],choice["params"])
+    report=profile(cfg["type"],cfg.get("layout")).rigging.build_model(src,target,cfg["chains"],cfg["options"],choice["params"])
     source_key=result["reference"]["source_round"] if result["round"]==3 else cfg["active"]
     receipt=dict(session=str(folder),source=str(src),path=str(target),round=result["round"],round_key=cfg["active"],
                  first_pick=source_key.removeprefix("round-2-from-").rsplit("-",1)[0],pick=choice["title"],params=choice["params"],

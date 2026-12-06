@@ -22,7 +22,7 @@ def run(work, *args):
     return payload
 
 
-def main():
+def exercise(layout):
     with TemporaryDirectory(prefix="pmx-long-hair-") as temporary:
         work = Path(temporary)
         initial = work / "chains.pmx"
@@ -48,13 +48,24 @@ def main():
         _write(model, src, initial)
         source_hash = hashlib.sha256(src.read_bytes()).digest()
         (work / "selection.json").write_text("[[1,2,3],[4,5,6]]", encoding="utf-8")
-        first = run(work, "start", src.name, "--type", "long_hair", "--chains", "selection.json",
-                    "--session", "hair", "--gravity", "0", "--grid", "2")
+        args = ["start", src.name, "--type", "long_hair", "--chains", "selection.json",
+                "--session", "hair", "--gravity", "0", "--grid", "2"]
+        if layout == "linked":
+            args.extend(["--strands", "linked"])
+        first = run(work, *args)
+        assert first.get("layout", "linked") == layout
         assert first["type"] == "long_hair" and first["preview_surface"] == "mesh"
         assert [m["id"] for m in first["compared"]] == ["knee", "sway", "turn", "jump"]
         assert len(first["cells"]) == 4 and Path(first["artifacts"]["comparison"]).is_file()
-        assert first["selection"]["motions"] == 4
+        # This fixture has no legs. The tiny head translation during a knee lift
+        # may fall below the selector's minimum difference between candidates.
+        if layout == "linked":
+            assert first["selection"]["motions"] == 4
+        else:
+            assert 2 <= first["selection"]["motions"] <= 4
         for cell in first["cells"]:
+            assert set(cell["measurements"]) == {"knee", "sway", "turn", "jump"}
+            assert all(m["frames"] == 60 for m in cell["measurements"].values())
             metrics = cell["measurements"]["turn"]["metrics"]
             assert metrics["left_surface_tips"] == metrics["right_surface_tips"] == 1
             assert metrics["head_rotation_deg"] > 170
@@ -73,8 +84,9 @@ def main():
                     for j in fitted.joints if j.name in original_joints}
         assert retained == original_joints and len(retained) == 3
         assert hashlib.sha256(src.read_bytes()).digest() == source_hash
-    print("PMX long hair CLI smoke passed")
+    print(f"PMX {layout} long hair CLI smoke passed")
 
 
 if __name__ == "__main__":
-    main()
+    for layout in ("linked", "independent"):
+        exercise(layout)

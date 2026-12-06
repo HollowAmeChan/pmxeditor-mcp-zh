@@ -7,9 +7,11 @@ PROFILES={
 }
 
 
-def profile(name):
+def profile(name, layout=None):
     if name not in PROFILES:
         raise ValueError("未实现的部件类型。用 types 查看已支持的类型。")
+    if name == "long_hair" and layout == "independent":
+        return import_module(PROFILES[name][2]+".independent_profile")
     return import_module(PROFILES[name][2])
 
 
