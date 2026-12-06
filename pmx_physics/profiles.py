@@ -18,6 +18,10 @@ def profile(name, layout=None):
         return import_module(PROFILES[name][2]+".balance_profile")
     if name == "long_hair" and layout == "depth":
         return import_module(PROFILES[name][2]+".depth_profile")
+    if name == "long_hair" and layout == "authored":
+        return import_module(PROFILES[name][2]+".authored_profile")
+    if name == "long_hair" and layout == "continuous":
+        return import_module(PROFILES[name][2]+".continuous_profile")
     return import_module(PROFILES[name][2])
 
 

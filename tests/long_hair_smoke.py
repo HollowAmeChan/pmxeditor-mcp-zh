@@ -50,7 +50,7 @@ def exercise(layout):
         (work / "selection.json").write_text("[[1,2,3],[4,5,6]]", encoding="utf-8")
         args = ["start", src.name, "--type", "long_hair", "--chains", "selection.json",
                 "--session", "hair", "--gravity", "0", "--grid", "2"]
-        if layout != "sparse":
+        if layout != "continuous":
             args.extend(["--strands", layout])
         first = run(work, *args)
         assert first.get("layout", "linked") == layout
@@ -61,8 +61,15 @@ def exercise(layout):
         # may fall below the selector's minimum difference between candidates.
         if layout == "linked":
             assert first["selection"]["motions"] == 4
-        else:
+        elif layout == "sparse" or layout == "independent":
             assert 2 <= first["selection"]["motions"] <= 4
+        elif layout == "authored":
+            assert [cell["params"]["guard_depth"] for cell in first["cells"]] == [.42, .42, .70, .70]
+            assert all(cell["params"]["restore_rate"] == 5. for cell in first["cells"])
+        else:
+            assert [cell["params"]["tip_slack"] for cell in first["cells"]] == [.35, .85, .35, .85]
+            assert [cell["params"]["release_power"] for cell in first["cells"]] == [1., 1., 3., 3.]
+            assert all(cell["params"]["restore_rate"] == 5. for cell in first["cells"])
         for cell in first["cells"]:
             assert set(cell["measurements"]) == {"knee", "sway", "turn", "jump"}
             assert all(m["frames"] == 60 for m in cell["measurements"].values())
@@ -88,5 +95,5 @@ def exercise(layout):
 
 
 if __name__ == "__main__":
-    for layout in ("linked", "independent", "sparse"):
+    for layout in ("linked", "independent", "sparse", "authored", "continuous"):
         exercise(layout)

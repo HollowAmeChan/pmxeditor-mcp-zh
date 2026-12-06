@@ -79,22 +79,31 @@ def setup(args,folder):
     current=read_json(manifest) if manifest.exists() else None
     layout=None
     if args.type=="long_hair":
-        layout=args.strands or (current.get("layout","linked") if current else "sparse")
+        previous_layout=current.get("layout","linked") if current else None
+        default_depth="authored" if args.guard_depths is not None else "continuous"
+        layout=args.strands or previous_layout or ("sparse" if args.lift_support else default_depth)
+        # Older depth sessions include their original geometry and fitting fingerprints.
+        if layout=="depth" and previous_layout!="depth":
+            layout=previous_layout if previous_layout in ("authored","continuous") else default_depth
         if layout=="card_balance":
             raise ValueError("请用 balance-cards 继续此碎发会话，或用 refine 细选。")
-        if layout in ("linked","depth") and args.lift_support:
+        if layout in ("linked","depth","authored","continuous") and args.lift_support:
             raise ValueError("--lift-support 适用于 sparse 或 independent 逐束装配。")
-        if layout not in ("sparse","depth") and any(v is not None for v in (args.segments,args.card_segments,args.depth_pins)):
+        if layout not in ("sparse","depth","authored","continuous") and any(v is not None for v in (args.segments,args.card_segments,args.depth_pins)):
             raise ValueError("指定物理段数或深度挂点时请使用 --strands sparse 或 depth。")
-        if layout!="depth" and any(v is not None for v in
+        if layout not in ("depth","authored","continuous") and any(v is not None for v in
                                    (args.max_angle,args.return_rate,args.radius_ratio,args.angle_curve,args.return_curve)):
             raise ValueError("指定角限、回正曲线或胶囊比例时请使用 --strands depth。")
+        if layout!="authored" and args.guard_depths is not None:
+            raise ValueError("自定义上部保护范围需要 --strands authored。")
+        if layout!="continuous" and args.tip_slacks is not None:
+            raise ValueError("自定义梢端活动余量需要整链保护模式 --strands continuous。")
     backend=profile(args.type,layout)
     chains,opts=backend.fit_options(args,path)
     config=dict(version=1,type=args.type,gravity=args.gravity,source=str(path),source_sha256=digest(path),chains=chains,options=opts,
                 motions=backend.motion_list(args.motion),grid=args.grid)
     config["input_versions"]=input_versions(backend,config["motions"])
-    if layout in ("independent","sparse","depth"):
+    if layout in ("independent","sparse","depth","authored","continuous"):
         config["layout"]=layout
     if current is not None:
         if current.get("layout")!=config.get("layout") or any(current.get(k)!=v for k,v in config.items()):
@@ -189,7 +198,7 @@ def run_round(folder,cfg,size,workers,parent=None,*,review_from=None):
     target.mkdir(exist_ok=True)
     receipt=target/"round.json"
     options=dict(cfg["options"],gravity=cfg["gravity"])
-    if cfg.get("layout") in ("sparse","card_balance","depth"):
+    if cfg.get("layout") in ("sparse","card_balance","depth","authored","continuous"):
         options["strand_bones"]=cfg["chains"]
     motions=cfg["motions"]
     if hasattr(backend,"prepare_motions"):
