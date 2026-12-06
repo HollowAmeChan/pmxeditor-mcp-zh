@@ -100,20 +100,6 @@ def setup(args,folder):
     return config
 
 
-def candidates(size,backend,parent=None):
-    span=.76 if parent is None else .76/(parent["size"]-1)
-    def values(key):
-        center=.5 if parent is None else parent["params"][key]
-        lower=min(center,span/2)
-        upper=min(1-center,span/2)
-        positions=[2*i/(size-1)-1 for i in range(size)]
-        return [round(center+t*(lower if t<0 else upper),6) for t in positions]
-    x_axis,y_axis=backend.AXES
-    return [dict(id=row*size+col,title=f"{chr(65+row)}{col+1}",row=row,col=col,
-                 params={x_axis:x,y_axis:y},axis_labels=backend.AXIS_LABELS)
-            for row,y in enumerate(values(y_axis)) for col,x in enumerate(values(x_axis))]
-
-
 def get_pick(result, pick):
     cell=next((c for c in result["cells"] if c["title"]==pick.upper()),None)
     if not cell:
@@ -124,7 +110,7 @@ def get_pick(result, pick):
 def public_result(folder, result):
     return dict(session=str(folder),round=result["round"],grid=result["size"],
                 type=result["type"],gravity=result["gravity"],compared=result["compared"],preview_surface=result["preview_surface"],
-                artifacts=result["artifacts"],cells=result["cells"],next=result["next"])
+                artifacts=result["artifacts"],cells=result["cells"],selection=result.get("selection"),next=result["next"])
 
 
 def completed_export(folder,cfg):
@@ -154,6 +140,11 @@ def run_round(folder,cfg,size,workers,parent=None):
     target=folder/key
     target.mkdir(exist_ok=True)
     receipt=target/"round.json"
+    options=dict(cfg["options"],gravity=cfg["gravity"])
+    motions=cfg["motions"]
+    if hasattr(backend,"prepare_motions"):
+        extra,motions=backend.prepare_motions(folder/"template.pmx",folder/"drives",motions,options)
+        options.update(extra)
     if receipt.exists():
         saved=read_json(receipt)
         media=saved["artifacts"]
@@ -162,11 +153,12 @@ def run_round(folder,cfg,size,workers,parent=None):
             cfg["active"]=key
             write_json(folder/"session.json",cfg)
             return public_result(folder,saved)
-    cells=candidates(size,backend,parent)
-    options=dict(cfg["options"],gravity=cfg["gravity"])
+    prescreen=not parent and hasattr(backend,"first_round_pool")
+    cells=backend.first_round_pool(size) if prescreen else backend.candidates(size,parent)
     def prepare(cell):
         p=cell["params"]
-        cache=folder/"candidates"/"_".join(f"{p[k]:.6f}" for k in backend.AXES)
+        parameter_key=json.dumps(p,sort_keys=True,allow_nan=False,separators=(",",":"))
+        cache=folder/"candidates"/sha256(parameter_key.encode("utf8")).hexdigest()[:20]
         cache.mkdir(parents=True,exist_ok=True)
         pmx=cache/"candidate.pmx"
         if not pmx.is_file():
@@ -196,6 +188,16 @@ def run_round(folder,cfg,size,workers,parent=None):
         return dict(cell,media=files,measurements=diagnostics)
     with ThreadPoolExecutor(max_workers=workers) as pool:
         prepared=list(pool.map(prepare,cells))
+        selection=None
+        if prescreen:
+            indices,selection=backend.select_first_round(size,cells,[item[3] for item in prepared])
+            selected=[]
+            for pos,i in enumerate(indices):
+                cell,cache,pmx,views=prepared[i]
+                row,col=divmod(pos,size)
+                cell=dict(cell,id=pos,title=f"{chr(65+row)}{col+1}",row=row,col=col)
+                selected.append((cell,cache,pmx,views))
+            prepared=selected
         previous={}
         first_receipt=folder/"round-1/round.json"
         if parent and first_receipt.is_file():
@@ -206,8 +208,8 @@ def run_round(folder,cfg,size,workers,parent=None):
     from .montage import make_montages
     media=make_montages(target,rendered,cfg["motions"],size,stage)
     media=json.loads(json.dumps(media,default=str,ensure_ascii=False))
-    result=dict(round=stage,size=size,type=cfg["type"],gravity=cfg["gravity"],cameras=cameras,camera_version=backend.preview.CAMERA_VERSION,cells=[{k:v for k,v in c.items() if k!="media"} for c in rendered],
-                compared=cfg["motions"],preview_surface=cfg["preview_options"].get("_picker_preview_surface","mesh"),
+    result=dict(round=stage,size=size,type=cfg["type"],gravity=cfg["gravity"],cameras=cameras,camera_version=backend.preview.CAMERA_VERSION,selection=selection,cells=[{k:v for k,v in c.items() if k!="media"} for c in rendered],
+                compared=motions,preview_surface=cfg["preview_options"].get("_picker_preview_surface","mesh"),
                 artifacts=media,next={"command":"refine" if stage==1 else "apply","session":str(folder),
                                       "pick":"<格号>","reason":backend.SELECTION_HINT})
     write_json(receipt,result)

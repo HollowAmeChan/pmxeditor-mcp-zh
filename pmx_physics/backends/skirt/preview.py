@@ -11,16 +11,11 @@ import subprocess
 
 import numpy as np
 
+from .drives import PRESETS, write_drive
+from ...media import WIDTH, HEIGHT, VIDEO_FPS, ffmpeg_path
 
 ROOT = Path(__file__).resolve().parents[3]
-MOTION_DIR = Path("D:/Unity_Project/BREAK_URP/Assets/00动画/VMD动画/甜茶")
 CLIP_FRAMES = 90  # VMD time runs at 30 fps; output is 60 images at 20 fps.
-from ...media import WIDTH, HEIGHT, VIDEO_FPS, ffmpeg_path
-PRESETS = {
-    "knee": ("高抬膝", "好きish", "motion_L.vmd", 45),
-    "turn": ("转髋换向", "はくちゅーむ", "motion_L.vmd", 225),
-    "travel": ("横移换重心", "Anyone_But_You", "dance.vmd", 345),
-}
 TRACK = struct.Struct("<15sI7f64x")
 CHANNELS = {"センター", "下半身", "全ての親", "グルーブ", "左足ＩＫ", "右足ＩＫ", "左足", "右足", "左ひざ", "右ひざ",
             "Root", "Hips", "Center", "LeftUpperLeg", "RightUpperLeg"}
@@ -51,26 +46,14 @@ def runtime_check():
     return {"ready": not warnings, "warning": " ".join(warnings)}
 
 
-@lru_cache(maxsize=12)
-def _resolve_preset(directory, name):
-    _, folder, filename, _ = PRESETS[name]
-    base = Path(directory)
-    if base.is_dir():
-        return next((p for p in sorted(base.rglob(filename)) if p.parent.name == folder), None)
+def _preset_source(name):
+    # Session fingerprints include the drive generator. No external VMD is needed.
     return None
 
 
-def _preset_source(name):
-    return _resolve_preset(os.environ.get("SKIRT_MOTION_DIR", str(MOTION_DIR)), name)
-
-
 def list_motions():
-    result = []
-    for key, (label, folder, _, start) in PRESETS.items():
-        path = _preset_source(key)
-        detail = f"{folder} · {start}–{start+CLIP_FRAMES-1} 帧" if path else "内置骨骼驱动 · 3 秒"
-        result.append(dict(id=key, label=label, detail=detail))
-    return result
+    return [dict(id=key, label=label, detail=f"内置动作 · 3 秒 · {detail}")
+            for key, (label, detail) in PRESETS.items()]
 
 
 @lru_cache(maxsize=32)
@@ -133,27 +116,6 @@ def describe_motion(path):
     return dict(id=str(path),label=path.stem,detail=f"自选 VMD · {start}–{min(end,start+CLIP_FRAMES-1)} 帧")
 
 
-def _fallback_motion(name, output):
-    # Distributable original drives when the user's local dance library is absent.
-    keys = []
-    for frame,s in ((0,0.),(15,0.),(32,1.),(46,1.),(64,-.75),(77,0.),(90,0.)):
-        def add(bone, pos=(0.,0.,0.), axis=(1.,0.,0.), degrees=0.):
-            h=math.radians(degrees)*.5
-            quat=tuple(math.sin(h)*x for x in axis)+(math.cos(h),)
-            keys.append(struct.pack("<15sI7f64s",bone.encode("cp932"),frame,*pos,*quat,bytes(([20]*8+[107]*8)*4)))
-        shift={"travel":2.8, "turn":.7, "knee":.4}[name]
-        yaw={"travel":16,"turn":55,"knee":9}[name]
-        add("センター",(s*shift,-abs(s)*.45,0.),(0.,1.,0.),s*yaw*.35)
-        add("下半身",axis=(0.,1.,0.),degrees=s*yaw)
-        lift={"travel":.9,"turn":.55,"knee":3.1}[name]
-        for side,sign in (("左",1),("右",-1)):
-            t=max(sign*s,0)
-            add(side+"足ＩＫ",(shift*.65*s,t*lift,-.7*t*lift))
-            add(side+"足",degrees=-36*t)
-            add(side+"ひざ",degrees=48*t)
-    output.write_bytes(struct.pack("<30s20sI",b"Vocaloid Motion Data 0002",b"Skirt drive",len(keys))+b"".join(keys)+bytes(20))
-
-
 def _run(args, timeout):
     result=subprocess.run([str(x) for x in args],capture_output=True,timeout=timeout,
                           creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
@@ -163,16 +125,18 @@ def _run(args, timeout):
     return result.stdout.decode("utf8","replace")
 
 
-CAMERA_VERSION = 2
+CAMERA_VERSION = 4
 
 
 def _inputs(model_path, motion_id, options, folder):
     if motion_id in PRESETS:
-        path=_preset_source(motion_id)
-        start=PRESETS[motion_id][-1] if path else 0
-        if not path:
+        start=0
+        stored=options.get("builtin_drives",{}).get(motion_id)
+        if stored:
+            path=Path(stored).resolve(strict=True)
+        else:
             path=folder/"drive.vmd"
-            _fallback_motion(motion_id,path)
+            write_drive(motion_id,path,model_path,options.get("left_leg"),options.get("right_leg"))
     else:
         path,start,_=_motion_info(motion_id)
     start=int(options.get("start_frame",start))
@@ -189,11 +153,24 @@ def _fields(line):
     return {name:float(value) for name,value in (item.split("=",1) for item in line.split())}
 
 
+def _probe(args):
+    lines = _run([*args,"probe"],120).strip().splitlines()
+    bounds = _fields(lines[-1])
+    signature = []
+    for line in lines[:-1]:
+        if line.startswith("signature_sample="):
+            sample = [float(value) for value in line.partition("=")[2].split(",")]
+            if len(sample) != 24 or not all(map(math.isfinite, sample)):
+                raise ValueError("裙摆轮廓采样无效。")
+            signature.extend(sample)
+    return {**bounds, "signature": signature}
+
+
 def measure_view(model_path, motion_id, options=None):
-    """Projected extents of the actual post-solve skirt and visible leg proxies across every output frame."""
+    """Return projected bounds (including leg proxies) and sampled bone-local skirt-only contours."""
     with TemporaryDirectory(prefix="skirt-camera-") as directory:
         args=_inputs(model_path,motion_id,options or {},Path(directory))
-        return _fields(_run([*args,"probe"],120).strip().splitlines()[-1])
+        return _probe(args)
 
 
 def merge_views(samples, previous=None):
@@ -227,7 +204,7 @@ def render(model_path, motion_id, output_mp4, options=None):
         folder=Path(folder)
         args=_inputs(model_path,motion_id,options,folder)
         path,raw,start=args[2:5]
-        camera=options.get("camera") or merge_views([_fields(_run([*args,"probe"],120).strip().splitlines()[-1])])
+        camera=options.get("camera") or merge_views([_probe(args)])
         log=_run([*args,camera["x"],camera["y"],camera["scale"]],120)
         if raw.stat().st_size != WIDTH*HEIGHT*3*CLIP_FRAMES*VIDEO_FPS//30:
             raise RuntimeError("解算输出的预览帧不完整。")

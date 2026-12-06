@@ -1,7 +1,6 @@
 """Run both audition rounds from another directory using the bundled three-link PMX."""
 import hashlib
 import json
-import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -19,18 +18,21 @@ def main():
         shutil.copyfile(ROOT / "tests/fixtures/three-link.pmx", model)
         source_hash = hashlib.sha256(model.read_bytes()).digest()
         (work / "chains.json").write_text("[[1, 2, 3]]", encoding="utf-8")
-        env = dict(os.environ, SKIRT_MOTION_DIR=str(work / "builtin"))
-
         def run(*args, success=True):
             process = subprocess.run([sys.executable, "-B", str(ROOT / "scripts/pmx_physics.py"), *args],
-                                     cwd=work, env=env, capture_output=True, encoding="utf-8", timeout=180)
+                                     cwd=work, capture_output=True, encoding="utf-8", timeout=180)
             result = json.loads(process.stdout)
             assert (process.returncode == 0) == success and result["ok"] == success, result
             return result
 
-        setup = ("start", model.name, "--type", "skirt", "--chains", "chains.json", "--session", "run",
-                 "--grid", "3", "--motion", "turn", "--motion", "knee")
+        setup = ("start", model.name, "--type", "skirt", "--chains", "chains.json", "--session", "run", "--grid", "3")
         first = run(*setup)
+        assert [motion["label"] for motion in first["compared"]] == ["顶膝", "摇摆", "旋转", "跳跃"]
+        assert all(Path(motion["vmd"]).is_file() for motion in first["compared"])
+        assert first["selection"]["tested"] == 16 and first["selection"]["selected"] == 9
+        assert len({tuple(cell["params"].values()) for cell in first["cells"]}) == 9
+        assert all("style" not in cell for cell in first["cells"])
+        assert len(first["cells"][0]["params"]) == 6
         baseline = first["cells"][-1]
         # A lost still must be rebuilt even though the combined MP4 and physics cache survive.
         still = Path(first["artifacts"]["stills"]["turn"][0])

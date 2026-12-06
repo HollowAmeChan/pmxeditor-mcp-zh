@@ -44,6 +44,51 @@ struct ViewBounds {
     }
 };
 
+// Support values on four image-plane directions in the reference bone's local coordinates.
+// The same axes, unscaled by the camera, are used for every frame and candidate.
+struct Contour {
+    std::array<double,4> low, high, sum{};
+    size_t count = 0;
+    Contour() {
+        low.fill(std::numeric_limits<double>::infinity());
+        high.fill(-std::numeric_limits<double>::infinity());
+    }
+    void include(const std::array<double,4>& values) {
+        for (size_t i = 0; i < values.size(); ++i) {
+            low[i] = std::min(low[i], values[i]);
+            high[i] = std::max(high[i], values[i]);
+            sum[i] += values[i];
+        }
+        ++count;
+    }
+    void write(std::ostream& out) const {
+        for (size_t i = 0; i < low.size(); ++i) {
+            if (i) out << ',';
+            out << low[i] << ',' << high[i] << ',' << sum[i] / count;
+        }
+    }
+};
+
+void writeContourSample(const V* positions, size_t count, const V* rest, float hemCutoff,
+                        const glm::mat4& inverse, const Camera& camera) {
+    Contour all, hem;
+    constexpr double diagonal = .7071067811865475244;
+    for (size_t i = 0; i < count; ++i) {
+        V local = V(inverse * glm::vec4(positions[i],1));
+        double x = glm::dot(local,camera.right), y = glm::dot(local,camera.up);
+        if (!std::isfinite(x) || !std::isfinite(y)) throw std::runtime_error("Non-finite bone-local skirt contour");
+        std::array<double,4> values = {x, y, (x+y)*diagonal, (x-y)*diagonal};
+        all.include(values);
+        if (rest[i].y <= hemCutoff) hem.include(values);
+    }
+    if (!all.count || !hem.count) throw std::runtime_error("No skirt contour vertices");
+    std::cout << std::setprecision(9) << "signature_sample=";
+    all.write(std::cout);
+    std::cout << ',';
+    hem.write(std::cout);
+    std::cout << '\n';
+}
+
 class Canvas {
 public:
     std::vector<unsigned char> rgb=std::vector<unsigned char>(width*height*3);
@@ -191,6 +236,9 @@ int wmain(int argc,wchar_t** argv) try {
     saba::VMDAnimation animation;
     saba::VMDFile motion;
     if(!animation.Create(model) || !saba::ReadVMDFile(&motion,saba::ToUtf8String(argv[2]).c_str()) || !animation.Add(motion)) throw std::runtime_error("Cannot load VMD");
+    // Controlled drives should visibly translate in the frame. External dances
+    // may traverse a whole stage and are still framed around the moving pelvis.
+    const bool fixedWorldCamera = motion.m_header.m_modelName.ToString() == "SkirtPickerDrive";
     int last=0,matched=0;
     for(const auto& k:motion.m_motions){
         last=std::max(last,int(k.m_frame));
@@ -259,8 +307,9 @@ int wmain(int argc,wchar_t** argv) try {
     // Equal weight per selected skinned vertex. Use the lower 35% by rest
     // height, and remove the supporting bone's translation AND rotation.
     std::vector<size_t> hem;
+    const float hemCutoff = low.y + .35f*span.y;
     for(size_t i=0;i<model->GetVertexCount();++i)
-        if(rest[i].y<=low.y+.35f*span.y) hem.push_back(i);
+        if(rest[i].y<=hemCutoff) hem.push_back(i);
     std::vector<V> initial(hem.size()),previous(hem.size());
     double peak=0, speedSum=0;
     int speedFrames=0;
@@ -269,10 +318,14 @@ int wmain(int argc,wchar_t** argv) try {
         if(tick%3)continue;
         model->Update();
         const auto p=model->GetUpdatePositions();
-        cam.center=restCenter+origin()-restFollow;
+        cam.center=fixedWorldCamera ? restCenter : restCenter+origin()-restFollow;
         if(probe){
             for(size_t i=0;i<projected.size();++i) bounds.include(cam,p[i]);
             for(unsigned i:legs) drawLeg(legLayer,cam,*model->GetPhysicsManager()->GetRigidBodys()->at(i),&bounds);
+            if(tick%18==0){
+                auto inverse=follow?glm::inverse(follow->GetGlobalTransform()):glm::mat4(1);
+                writeContourSample(p,projected.size(),rest,hemCutoff,inverse,cam);
+            }
             continue;
         }
         cam.center+=offset;

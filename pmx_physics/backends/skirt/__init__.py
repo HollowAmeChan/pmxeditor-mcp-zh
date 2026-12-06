@@ -1,7 +1,9 @@
 """Skirt fitting profile for the shared PMX physics audition workflow."""
 from pathlib import Path
 import json
+import os
 from importlib import import_module
+from tempfile import TemporaryDirectory
 
 def __getattr__(name):
     if name in ("preview","rigging"):
@@ -9,8 +11,7 @@ def __getattr__(name):
     raise AttributeError(name)
 
 LABEL="裙摆"
-AXES=("stiffness","damping")
-AXIS_LABELS=("硬度","阻尼")
+from .styles import candidates,first_round_pool,select_first_round
 SELECTION_HINT="按动作逐格看裙摆、膝部穿插和停步余摆。"
 
 def bone(value,info):
@@ -59,12 +60,33 @@ def motion_list(ids):
 
 
 def input_files(motions):
-    from . import preview,rigging
-    files={"fitting":Path(rigging.__file__), "preview":Path(preview.__file__), "solver":preview._engine()}
+    from . import drives,preview,rigging,styles
+    files={"fitting":Path(rigging.__file__), "styles":Path(styles.__file__), "preview":Path(preview.__file__),
+           "drives":Path(drives.__file__), "solver":preview._engine()}
     for motion in motions:
         key=motion["id"]
         files["motion:"+key]=preview._preset_source(key) if key in preview.PRESETS else Path(key)
     return files
+
+
+def prepare_motions(template, folder, motions, options):
+    """Save the model-scaled VMDs shared by every candidate and by PE replay."""
+    from . import drives,preview
+
+    paths={}
+    builtin=[m for m in motions if m["id"] in preview.PRESETS]
+    if not builtin:
+        return {},motions
+    folder.mkdir(exist_ok=True)
+    with TemporaryDirectory(dir=folder) as temp:
+        for m in builtin:
+            path=folder/(m["label"]+".vmd")
+            staging=Path(temp)/path.name
+            drives.write_drive(m["id"],staging,template,options.get("left_leg"),options.get("right_leg"))
+            if not path.is_file() or path.read_bytes()!=staging.read_bytes():
+                os.replace(staging,path)
+            paths[m["id"]]=str(path)
+    return {"builtin_drives":paths},[dict(m,vmd=paths.get(m["id"],m["id"])) for m in motions]
 
 
 def fit_options(args,path):

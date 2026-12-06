@@ -436,6 +436,27 @@ def _layers(retained):
     raise ValueError("原模型的 16 个碰撞组无法隔离本次裙和腿碰撞，请在 PE 为裙与腿预留两组")
 
 
+def _segment_settings(lengths, params):
+    """Profiles follow arc length between segment midpoints. A one-segment chain takes its root value."""
+    lengths=np.asarray(lengths,dtype=float)
+    names=("stiffness","damping","mass")
+    profiled=any(f"{name}_{end}" in params for name in names for end in ("root","tip"))
+    distance=np.cumsum(lengths)-.5*lengths
+    u=(distance-distance[0])/(distance[-1]-distance[0]) if len(distance)>1 else np.zeros(1)
+    values={}
+    for name in names:
+        default=params.get(name,1. if name=="mass" else .5)
+        root=float(params.get(name+"_root",default))
+        tip=float(params.get(name+"_tip",default))
+        if not all(math.isfinite(x) and (x>0 if name=="mass" else 0<=x<=1) for x in (root,tip)):
+            raise ValueError(f"{name} 需要有限数值；质量倍率须大于零，硬度及阻尼须在 0 到 1 之间")
+        values[name]=root*(1.-u)+tip*u
+    if not profiled:
+        # Previously saved two-axis sessions used an index-based 40% mass taper.
+        values["mass"]=1.-.4*np.arange(len(lengths))/max(1,len(lengths)-1)
+    return profiled,values
+
+
 def _fit(m,chains,o,params,preview):
     selected=_selection(m,chains)
     mode=o.get("leg_mode","none")
@@ -522,6 +543,8 @@ def _fit(m,chains,o,params,preview):
         m.rigids.append(p)
     mids=[]
     bodies=[]
+    segment_geometry=[]
+    segment_stiffness=[]
     bound={}
     center_bone=None
     if any(m.bones[c[0]].parent<0 for c in chains):
@@ -558,30 +581,62 @@ def _fit(m,chains,o,params,preview):
                 helper.additionalTransform=(leg,follow)
                 helper.transform_order=max(root.transform_order,m.bones[leg].transform_order)+1
             anchor=idx
-        prev=len(m.rigids)
+        anchor_rigid=len(m.rigids)
+        prev=anchor_rigid
         m.rigids.append(_body(tag+f"Anchor{c}",anchor,points[c][0],(.05*typical,0.,0.),0,0,0))
         chain_ids=[]
         chain_mids=[]
+        normalized_mass=[]
+        profiled,settings=_segment_settings(steps[c],params)
+        arc_ends=np.cumsum(steps[c])
         width=float(np.median(widths[c])) if widths[c] else typical
         for j,bone_index in enumerate(chain):
             top,bottom=points[c][j:j+2]
             center=(top+bottom)*.5
             length=steps[c][j]
             radius=min(length*.53,max(length*.28,width*.39))
-            mass=.070*length*width*(1-.4*j/max(1,len(chain)-1))
+            geometry_mass=.070*length*width
+            mass=geometry_mass*settings["mass"][j]
+            stiffness=settings["stiffness"][j]
+            damping=settings["damping"][j]
+            if profiled:
+                # Stiffness stays independent of the user's mass multiplier; it affects
+                # both the free angular travel and the spring restoring the rest pose.
+                solver_mass=geometry_mass
+                drag=(.08+.90*damping,.12+.87*damping)
+                angle=2.5+49.5*(1.-stiffness)**1.35
+                # Sphere inertia times target angular frequency squared. Using the
+                # geometric baseline keeps heavier user choices measurably slower.
+                angular_spring=.4*geometry_mass*radius**2*(2.+15.*stiffness)**2
+            else:
+                solver_mass=mass
+                drag=(.22+.72*damping,.38+.60*damping)
+                angle=36.-25.*stiffness
+                angular_spring=solver_mass*length*length/.07*(1.5+16.*stiffness)
             idx=len(m.rigids)
             m.rigids.append(_body(tag+f"Skirt{c}.{j}",bone_index,center,(radius,0.,0.),1,cloth_group,
-                                  1<<leg_group if proxies else 0,mass,(.22+.72*damping,.38+.60*damping)))
-            # Spring coefficient scales with local inertia to accommodate model size changes.
-            leverage=mass*length*length/.07
-            m.joints.append(_joint(tag+f"V{c}.{j}",prev,idx,top,0.,36.-25.*stiffness,0.,
-                                   leverage*(1.5+16.*stiffness)))
+                                  1<<leg_group if proxies else 0,mass,drag))
+            m.joints.append(_joint(tag+f"V{c}.{j}",prev,idx,top,0.,angle,0.,angular_spring))
+            if profiled:
+                # A lining supports the rest silhouette against rapid hip turns.
+                # Free angular axes leave bending and twisting to the chain joints.
+                travel_ratio=.012+1.9*(1.-stiffness)**2
+                # Leave contact clearance so a leg and a stiff lining can settle in the same pose.
+                if proxies:
+                    travel_ratio=max(.095,travel_ratio)
+                travel=arc_ends[j]*travel_ratio
+                support=_joint(tag+f"Support{c}.{j}",anchor_rigid,idx,bottom,travel,179.9,
+                               geometry_mass*(12.*stiffness**2)**2,0.)
+                m.joints.append(support)
             prev=idx
             bound[bone_index]=idx
             chain_ids.append(idx)
             chain_mids.append(center)
+            normalized_mass.append(solver_mass)
         bodies.append(chain_ids)
         mids.append(chain_mids)
+        segment_geometry.append(normalized_mass)
+        segment_stiffness.append(settings["stiffness"])
     for a,b in pairs:
         count=max(len(bodies[a]),len(bodies[b]))
         for j in range(count):
@@ -590,9 +645,19 @@ def _fit(m,chains,o,params,preview):
             pa,pb=mids[a][ia],mids[b][ib]
             span=float(np.linalg.norm(pb-pa))
             ids=bodies[a][ia],bodies[b][ib]
-            scale=(m.rigids[ids[0]].mass+m.rigids[ids[1]].mass)/.14
-            m.joints.append(_joint(tag+f"H{a}.{j}",*ids,(pa+pb)*.5,span*(.12-.09*stiffness),
-                                   31.-20*stiffness,scale*(3.+15.*stiffness),scale*(.7+4.*stiffness)*typical**2))
+            scale=(segment_geometry[a][ia]+segment_geometry[b][ib])/.14
+            stiffness=.5*(segment_stiffness[a][ia]+segment_stiffness[b][ib])
+            if profiled:
+                lateral=span*(.018+.175*(1.-stiffness)**1.3)
+                angle=4.+41.*(1.-stiffness)
+                spring=scale*(1.+22.*stiffness**2)
+                twist=scale*(.02+.34*stiffness**2)*typical**2
+            else:
+                lateral=span*(.12-.09*stiffness)
+                angle=31.-20*stiffness
+                spring=scale*(3.+15.*stiffness)
+                twist=scale*(.7+4.*stiffness)*typical**2
+            m.joints.append(_joint(tag+f"H{a}.{j}",*ids,(pa+pb)*.5,lateral,angle,spring,twist))
         if horizontal=="knee_dense" and min(len(bodies[a]),len(bodies[b]))>=2:
             # Cross-brace two adjacent rows nearest the knee. For very short skirts
             # this selects the hem. Use the distal two thirds when no knees are known.
@@ -601,9 +666,20 @@ def _fit(m,chains,o,params,preview):
             for side,(i,k) in enumerate(((ia,ib+1),(ia+1,ib))):
                 pa,pb=mids[a][i],mids[b][k]
                 ids=bodies[a][i],bodies[b][k]
-                scale=(m.rigids[ids[0]].mass+m.rigids[ids[1]].mass)/.14
-                m.joints.append(_joint(tag+f"X{a}.{side}",*ids,(pa+pb)*.5,np.linalg.norm(pb-pa)*(.10-.055*stiffness),
-                                       32.-14*stiffness,scale*(2.+8.*stiffness),scale*(.4+2*stiffness)*typical**2))
+                scale=(segment_geometry[a][i]+segment_geometry[b][k])/.14
+                stiffness=.5*(segment_stiffness[a][i]+segment_stiffness[b][k])
+                if profiled:
+                    slack=.035+.13*(1.-stiffness)
+                    angle=7.+37.*(1.-stiffness)
+                    spring=scale*(.65+12.*stiffness**2)
+                    twist=scale*(.01+.13*stiffness**2)*typical**2
+                else:
+                    slack=.10-.055*stiffness
+                    angle=32.-14*stiffness
+                    spring=scale*(2.+8.*stiffness)
+                    twist=scale*(.4+2*stiffness)*typical**2
+                m.joints.append(_joint(tag+f"X{a}.{side}",*ids,(pa+pb)*.5,np.linalg.norm(pb-pa)*slack,
+                                       angle,spring,twist))
                 diagonal_count+=1
     for joint,index,bone,external_is_source in external_links:
         external=retained[index]
