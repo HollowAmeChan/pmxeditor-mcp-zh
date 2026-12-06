@@ -51,8 +51,9 @@ def _frame(folder, cells, size, round_number, label):
     pen.rectangle((0,0,width,HEADER-8), fill="#243329")
     heading, caption, numeric = _font(24,True), _font(18), _font(19,True)
     key_font, value_font = _font(16), _font(18, True)
-    pen.text((PAD,11),f"第 {round_number} 轮",font=heading,fill="#d4eca2")
-    prefix = 124
+    round_label = "复核 · B2 为上轮所选" if round_number == 3 else f"第 {round_number} 轮"
+    pen.text((PAD,11),round_label,font=heading,fill="#d4eca2")
+    prefix = PAD + int(pen.textlength(round_label, font=heading)) + 32
     text = _fit_label(pen, label, heading, width-prefix-PAD)
     pen.text((prefix,11),text,font=heading,fill="white")
     slots=[]

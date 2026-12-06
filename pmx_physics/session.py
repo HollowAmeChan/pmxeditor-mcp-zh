@@ -1,4 +1,4 @@
-"""Persistent two-round physics auditions. Each command can run in a fresh process."""
+"""Persistent physics auditions with two fitting rounds and an optional review."""
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from hashlib import sha256
@@ -108,9 +108,14 @@ def get_pick(result, pick):
 
 
 def public_result(folder, result):
-    return dict(session=str(folder),round=result["round"],grid=result["size"],
-                type=result["type"],gravity=result["gravity"],compared=result["compared"],preview_surface=result["preview_surface"],
-                artifacts=result["artifacts"],cells=result["cells"],selection=result.get("selection"),next=result["next"])
+    response=dict(session=str(folder),round=result["round"],grid=result["size"],
+                  type=result["type"],gravity=result["gravity"],compared=result["compared"],preview_surface=result["preview_surface"],
+                  artifacts=result["artifacts"],cells=result["cells"],selection=result.get("selection"),next=result["next"])
+    if result["round"]==2 and hasattr(profile(result["type"]),"review"):
+        response["optional_review"]=dict(command="review",session=str(folder),pick="<格号>")
+    if "reference" in result:
+        response["reference"]=result["reference"]
+    return response
 
 
 def completed_export(folder,cfg):
@@ -130,13 +135,35 @@ def completed_export(folder,cfg):
     return receipt if output.is_file() and digest(output)==receipt["sha256"] else None
 
 
-def run_round(folder,cfg,size,workers,parent=None):
+def review(folder,cfg,pick,workers):
+    validate_inputs(cfg)
+    active=cfg.get("active")
+    if not active:
+        raise ValueError("请先完成第二轮并选择一个格号。")
+    current=read_json(folder/active/"round.json")
+    if current["round"]==3:
+        active=current["reference"]["source_round"]
+        current=read_json(folder/active/"round.json")
+    if current["round"]!=2:
+        raise ValueError("请先完成第二轮，再用该轮格号进行复核。")
+    if not hasattr(profile(cfg["type"]),"review"):
+        raise ValueError("所选部件类型尚不支持跨范围复核。")
+    return run_round(folder,cfg,3,workers,get_pick(current,pick),review_from=active)
+
+
+def run_round(folder,cfg,size,workers,parent=None,*,review_from=None):
     backend=profile(cfg["type"])
     rt=backend.preview.runtime_check()
     if not rt["ready"]:
         raise ValueError(rt["warning"])
     stage=1 if parent is None else 2
     key="round-1" if not parent else f"round-2-from-{parent['title']}-{size}x{size}"
+    review_version=None
+    if review_from:
+        stage=3
+        branch=review_from.removeprefix("round-2-from-")
+        key=f"round-3-from-{branch}-{parent['title']}"
+        review_version=digest(Path(backend.review.__file__))
     target=folder/key
     target.mkdir(exist_ok=True)
     receipt=target/"round.json"
@@ -149,12 +176,21 @@ def run_round(folder,cfg,size,workers,parent=None):
         saved=read_json(receipt)
         media=saved["artifacts"]
         outputs=[media["comparison"],*media["motions"].values(),*(p for frames in media["stills"].values() for p in frames)]
-        if saved.get("camera_version")==backend.preview.CAMERA_VERSION and all(Path(p).is_file() for p in outputs):
+        if (saved.get("camera_version")==backend.preview.CAMERA_VERSION and saved.get("review_version")==review_version
+                and all(Path(p).is_file() for p in outputs)):
             cfg["active"]=key
             write_json(folder/"session.json",cfg)
             return public_result(folder,saved)
     prescreen=not parent and hasattr(backend,"first_round_pool")
-    cells=backend.first_round_pool(size) if prescreen else backend.candidates(size,parent)
+    previous_key=review_from or "round-1"
+    previous_round=read_json(folder/previous_key/"round.json") if parent else None
+    if review_from:
+        seen=read_json(folder/"round-1"/"round.json")["cells"]+previous_round["cells"]
+        if hasattr(backend,"first_round_pool"):
+            seen+=backend.first_round_pool(cfg["grid"])
+        cells=backend.review.pool(parent,seen)
+    else:
+        cells=backend.first_round_pool(size) if prescreen else backend.candidates(size,parent)
     def prepare(cell):
         p=cell["params"]
         parameter_key=json.dumps(p,sort_keys=True,allow_nan=False,separators=(",",":"))
@@ -189,8 +225,12 @@ def run_round(folder,cfg,size,workers,parent=None):
     with ThreadPoolExecutor(max_workers=workers) as pool:
         prepared=list(pool.map(prepare,cells))
         selection=None
-        if prescreen:
-            indices,selection=backend.select_first_round(size,cells,[item[3] for item in prepared])
+        if prescreen or review_from:
+            views=[item[3] for item in prepared]
+            if review_from:
+                indices,selection=backend.review.select(cells,views)
+            else:
+                indices,selection=backend.select_first_round(size,cells,views)
             selected=[]
             for pos,i in enumerate(indices):
                 cell,cache,pmx,views=prepared[i]
@@ -198,10 +238,7 @@ def run_round(folder,cfg,size,workers,parent=None):
                 cell=dict(cell,id=pos,title=f"{chr(65+row)}{col+1}",row=row,col=col)
                 selected.append((cell,cache,pmx,views))
             prepared=selected
-        previous={}
-        first_receipt=folder/"round-1/round.json"
-        if parent and first_receipt.is_file():
-            previous=read_json(first_receipt).get("cameras",{})
+        previous=previous_round.get("cameras",{}) if previous_round else {}
         cameras={m["id"]:backend.preview.merge_views([row[3][m["id"]] for row in prepared],previous.get(m["id"]))
                  for m in cfg["motions"]}
         rendered=list(pool.map(solve,prepared))
@@ -212,6 +249,9 @@ def run_round(folder,cfg,size,workers,parent=None):
                 compared=motions,preview_surface=cfg["preview_options"].get("_picker_preview_surface","mesh"),
                 artifacts=media,next={"command":"refine" if stage==1 else "apply","session":str(folder),
                                       "pick":"<格号>","reason":backend.SELECTION_HINT})
+    if review_from:
+        result["review_version"]=review_version
+        result["reference"]=dict(round=2,pick=parent["title"],cell="B2",source_round=review_from)
     write_json(receipt,result)
     cfg["active"]=key
     write_json(folder/"session.json",cfg)
@@ -219,9 +259,11 @@ def run_round(folder,cfg,size,workers,parent=None):
 
 
 def apply(folder,cfg,pick,out):
-    if not cfg.get("active") or not cfg["active"].startswith("round-2-"):
-        raise ValueError("先用 refine 选择首轮格号，再应用第二轮选择。")
+    if not cfg.get("active"):
+        raise ValueError("请先完成细选，再应用所选格号。")
     result=read_json(folder/cfg["active"]/"round.json")
+    if result["round"] not in (2,3):
+        raise ValueError("请先完成细选，再应用所选格号。")
     choice=get_pick(result,pick)
     src=Path(cfg["source"])
     validate_inputs(cfg,export=True)
@@ -234,8 +276,11 @@ def apply(folder,cfg,pick,out):
             return receipt
         raise ValueError("目标文件已存在，请使用新的输出路径。")
     report=profile(cfg["type"]).rigging.build_model(src,target,cfg["chains"],cfg["options"],choice["params"])
-    receipt=dict(session=str(folder),source=str(src),path=str(target),round=2,round_key=cfg["active"],
-                 first_pick=cfg["active"].split("-")[3],pick=choice["title"],params=choice["params"],
+    source_key=result["reference"]["source_round"] if result["round"]==3 else cfg["active"]
+    receipt=dict(session=str(folder),source=str(src),path=str(target),round=result["round"],round_key=cfg["active"],
+                 first_pick=source_key.removeprefix("round-2-from-").rsplit("-",1)[0],pick=choice["title"],params=choice["params"],
                  physics=report,sha256=digest(target))
+    if result["round"]==3:
+        receipt["second_pick"]=result["reference"]["pick"]
     write_json(folder/"applied.json",receipt)
     return receipt

@@ -6,7 +6,7 @@ from importlib import import_module
 from tempfile import TemporaryDirectory
 
 def __getattr__(name):
-    if name in ("preview","rigging"):
+    if name in ("preview","rigging","review"):
         return import_module(f"{__name__}.{name}")
     raise AttributeError(name)
 

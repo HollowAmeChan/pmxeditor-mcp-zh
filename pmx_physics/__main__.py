@@ -43,14 +43,19 @@ def parser(argv):
     refine=sub.add_parser("refine",help="围绕第一轮选中的格号生成第二轮")
     refine.add_argument("session",type=Path)
     refine.add_argument("--pick",required=True)
+    review=sub.add_parser("review",help="跨范围复核第二轮所选格号",
+                          description="复核固定为 3×3。B2 保留第二轮所选格号的参数，八个邻格用于跨范围比较。")
+    review.add_argument("session",type=Path)
+    review.add_argument("--pick",required=True,help="第二轮选中的格号，例如 C1")
     for p in (start,refine):
         p.add_argument("--grid",type=int,choices=[2,3,4],default=3 if p is start else None)
+    for p in (start,refine,review):
         p.add_argument("--workers",type=int,choices=range(1,17),default=5,metavar="1..16")
     show=sub.add_parser("show",help="读取已生成的矩阵、关键帧、指标和下一步")
     show.add_argument("session",type=Path)
-    apply=sub.add_parser("apply",help="将第二轮格号的物理装配写入完整 PMX 副本")
+    apply=sub.add_parser("apply",help="将第二轮或可选复核轮的物理装配写入完整 PMX 副本")
     apply.add_argument("session",type=Path)
-    apply.add_argument("--pick",required=True)
+    apply.add_argument("--pick",required=True,help="当前第二轮或复核轮的格号")
     apply.add_argument("--out",type=Path)
     for command in sub.choices.values():
         command.add_argument("--json",action="store_true",help=argparse.SUPPRESS)
@@ -98,6 +103,8 @@ def execute(args):
             cfg=session.setup(args,folder)
             return session.run_round(folder,cfg,args.grid,args.workers)
         cfg=session.read_json(folder/"session.json")
+        if cmd=="review":
+            return session.review(folder,cfg,args.pick,args.workers)
         if cmd=="refine":
             session.validate_inputs(cfg)
             first=session.read_json(folder/"round-1/round.json")
