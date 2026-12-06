@@ -66,6 +66,10 @@ def exercise(layout):
         elif layout == "authored":
             assert [cell["params"]["guard_depth"] for cell in first["cells"]] == [.42, .42, .70, .70]
             assert all(cell["params"]["restore_rate"] == 5. for cell in first["cells"])
+        elif layout == "traditional":
+            settings = [cell["params"] for cell in first["cells"]]
+            for params, field in zip(settings[1:], ("damping", "stiffness", "mass")):
+                assert {key for key in params if params[key] != settings[0][key]} == {field+"_root", field+"_tip"}
         else:
             assert [cell["params"]["tip_slack"] for cell in first["cells"]] == [.35, .85, .35, .85]
             assert [cell["params"]["release_power"] for cell in first["cells"]] == [1., 1., 3., 3.]
@@ -95,5 +99,5 @@ def exercise(layout):
 
 
 if __name__ == "__main__":
-    for layout in ("linked", "independent", "sparse", "authored", "continuous"):
+    for layout in ("linked", "independent", "sparse", "authored", "continuous", "traditional"):
         exercise(layout)

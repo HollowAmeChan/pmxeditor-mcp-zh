@@ -4,8 +4,8 @@ from pathlib import Path
 
 def configure(start):
     start.set_defaults(closed=False)
-    start.add_argument("--strands", choices=["depth", "continuous", "authored", "sparse", "independent", "linked"], default=None,
-                       help="默认 depth 沿用原发束分段，沿整条链渐宽保护。authored 可复现只保护上部的会话。")
+    start.add_argument("--strands", choices=["depth", "traditional", "continuous", "authored", "sparse", "independent", "linked"], default=None,
+                       help="traditional 沿原骨比较关节硬度、刚体阻尼和质量。默认 depth 沿全链渐宽保护。")
     start.add_argument("--max-angle", type=float, help="整链保护的局部摆角标尺（度，默认 10），同一批各格共用。")
     start.add_argument("--guard-depths", type=float, nargs="+", metavar="DEPTH",
                        help="仅用于上部保护对照。每行给一个截止深度，0 保留局部限位。")

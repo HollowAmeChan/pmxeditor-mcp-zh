@@ -87,10 +87,10 @@ def setup(args,folder):
             layout=previous_layout if previous_layout in ("authored","continuous") else default_depth
         if layout=="card_balance":
             raise ValueError("请用 balance-cards 继续此碎发会话，或用 refine 细选。")
-        if layout in ("linked","depth","authored","continuous") and args.lift_support:
+        if layout in ("linked","depth","authored","continuous","traditional") and args.lift_support:
             raise ValueError("--lift-support 适用于 sparse 或 independent 逐束装配。")
-        if layout not in ("sparse","depth","authored","continuous") and any(v is not None for v in (args.segments,args.card_segments,args.depth_pins)):
-            raise ValueError("指定物理段数或深度挂点时请使用 --strands sparse 或 depth。")
+        if layout not in ("sparse","depth","authored","continuous","traditional") and any(v is not None for v in (args.segments,args.card_segments,args.depth_pins)):
+            raise ValueError("指定物理段数或深度挂点时请使用 --strands sparse、depth 或 traditional。")
         if layout not in ("depth","authored","continuous") and any(v is not None for v in
                                    (args.max_angle,args.return_rate,args.radius_ratio,args.angle_curve,args.return_curve)):
             raise ValueError("指定角限、回正曲线或胶囊比例时请使用 --strands depth。")
@@ -103,7 +103,7 @@ def setup(args,folder):
     config=dict(version=1,type=args.type,gravity=args.gravity,source=str(path),source_sha256=digest(path),chains=chains,options=opts,
                 motions=backend.motion_list(args.motion),grid=args.grid)
     config["input_versions"]=input_versions(backend,config["motions"])
-    if layout in ("independent","sparse","depth","authored","continuous"):
+    if layout in ("independent","sparse","depth","authored","continuous","traditional"):
         config["layout"]=layout
     if current is not None:
         if current.get("layout")!=config.get("layout") or any(current.get(k)!=v for k,v in config.items()):
@@ -198,7 +198,7 @@ def run_round(folder,cfg,size,workers,parent=None,*,review_from=None):
     target.mkdir(exist_ok=True)
     receipt=target/"round.json"
     options=dict(cfg["options"],gravity=cfg["gravity"])
-    if cfg.get("layout") in ("sparse","card_balance","depth","authored","continuous"):
+    if cfg.get("layout") in ("sparse","card_balance","depth","authored","continuous","traditional"):
         options["strand_bones"]=cfg["chains"]
     motions=cfg["motions"]
     if hasattr(backend,"prepare_motions"):

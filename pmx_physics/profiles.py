@@ -22,6 +22,8 @@ def profile(name, layout=None):
         return import_module(PROFILES[name][2]+".authored_profile")
     if name == "long_hair" and layout == "continuous":
         return import_module(PROFILES[name][2]+".continuous_profile")
+    if name == "long_hair" and layout == "traditional":
+        return import_module(PROFILES[name][2]+".traditional_profile")
     return import_module(PROFILES[name][2])
 
 
