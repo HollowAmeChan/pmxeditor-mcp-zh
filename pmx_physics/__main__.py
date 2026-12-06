@@ -69,7 +69,8 @@ def execute(args):
     if cmd in ("doctor","motions","inspect"):
         backend=profile(args.type)
         if cmd=="doctor":
-            runtime=backend.preview.runtime_check()
+            default_backend=profile("long_hair","sparse") if args.type=="long_hair" else backend
+            runtime=default_backend.preview.runtime_check()
             try:
                 backend.rigging.pmx_format()
             except (OSError, ValueError,ImportError) as error:

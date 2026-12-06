@@ -12,6 +12,8 @@ def profile(name, layout=None):
         raise ValueError("未实现的部件类型。用 types 查看已支持的类型。")
     if name == "long_hair" and layout == "independent":
         return import_module(PROFILES[name][2]+".independent_profile")
+    if name == "long_hair" and layout == "sparse":
+        return import_module(PROFILES[name][2]+".sparse_profile")
     return import_module(PROFILES[name][2])
 
 

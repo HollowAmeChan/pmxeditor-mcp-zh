@@ -66,7 +66,7 @@ def main():
         (work / "selection.json").write_text(json.dumps(chains), encoding="utf-8")
         src = load_pmx(model_path)
         source_hash = session.digest(model_path)
-        cfg = setup(work, "new")
+        cfg = setup(work, "new", "independent")
         assert cfg["layout"] == "independent" and cfg["options"]["lift_support"] is False
         session.validate_inputs(cfg)
         backend = profile("long_hair", cfg["layout"])

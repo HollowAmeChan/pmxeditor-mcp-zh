@@ -1,6 +1,8 @@
 #include "../../skirt/native/renderer_common.hpp"
 #include <cstdio>
 #include <numeric>
+#include <set>
+#include <sstream>
 
 // Vertex membership follows the strongest combined skin influence on a selected
 // strand. The depth coordinate is the weighted average longitudinal bone index.
@@ -35,8 +37,26 @@ auto memberships(const saba::PMXVertex& v) {
     return result;
 }
 
-Strands findStrands(const saba::PMXFile& file,saba::PMXModel& model,std::vector<int>& owner) {
+Strands findStrands(const saba::PMXFile& file,saba::PMXModel& model,std::vector<int>& owner,
+                    const std::filesystem::path& manifest) {
     Strands strands;
+#ifdef SPARSE_HAIR
+    // Measure every skinned FK bone, including those between physical pivots.
+    std::ifstream input(manifest);
+    if(!input) throw std::runtime_error("Cannot read original hair chains");
+    std::set<int> used;
+    std::string line;
+    while(std::getline(input,line)) {
+        std::istringstream row(line);
+        int chain=int(strands.size()), index=0, bone;
+        while(row>>bone) {
+            if(bone<0 || size_t(bone)>=file.m_bones.size() || !used.insert(bone).second)
+                throw std::runtime_error("Invalid or repeated original strand bone");
+            strands[chain].bones[index++]=bone;
+        }
+        if(!row.eof() || !index) throw std::runtime_error("Malformed original hair chain");
+    }
+#else
     for (auto& body : file.m_rigidbodies) {
         auto tag=body.m_name.rfind(":Strand");
         if(body.m_name.rfind("LH:",0)!=0 || tag==std::string::npos) continue;
@@ -44,6 +64,7 @@ Strands findStrands(const saba::PMXFile& file,saba::PMXModel& model,std::vector<
         if(std::sscanf(body.m_name.c_str()+tag,":Strand%d.%d",&chain,&depth)==2 && body.m_boneIndex>=0)
             strands[chain].bones[depth]=body.m_boneIndex;
     }
+#endif
     if(strands.empty()) throw std::runtime_error("Candidate contains no fitted long-hair strands");
     std::map<int,std::pair<int,float>> lookup;
     for(auto& entry:strands) {
@@ -192,7 +213,7 @@ int wmain(int argc,wchar_t** argv) try {
     model->InitializeAnimation();
     auto triangles=faces(*model);
     std::vector<int> owners(model->GetVertexCount(),-1);
-    auto strands=findStrands(pmx,*model,owners);
+    auto strands=findStrands(pmx,*model,owners,std::filesystem::path(argv[3]).parent_path()/"strand-bones.txt");
     const bool useSurface=std::any_of(strands.begin(),strands.end(),[](auto& pair){return pair.second.surfaceTip;});
     auto head=headReference(*model,pmx,strands);
     auto restHead=head->GetGlobalTransform(), inverseRestHead=glm::inverse(restHead);

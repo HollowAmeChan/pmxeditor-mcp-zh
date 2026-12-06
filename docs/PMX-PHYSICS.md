@@ -4,7 +4,7 @@
 
 ## 安装
 
-Windows 上使用 Python 3.10 或更新版本，安装 NumPy、SciPy 和 Pillow。两个后端共用 Blender 的 mmd_tools PMX 模块和带 libx264 的 FFmpeg。可用 `PMX_FORMAT_MODULE` 指定 `core/pmx/__init__.py`，用 `FFMPEG` 指定可执行文件。Windows x64 解算器位于 `dist/skirt-preview.exe` 和 `dist/long-hair-preview.exe`。[原生构建与依赖版本](../pmx_physics/backends/skirt/native/README.md)
+Windows 上使用 Python 3.10 或更新版本，安装 NumPy、SciPy 和 Pillow。两个后端共用 Blender 的 mmd_tools PMX 模块和带 libx264 的 FFmpeg。可用 `PMX_FORMAT_MODULE` 指定 `core/pmx/__init__.py`，用 `FFMPEG` 指定可执行文件。Windows x64 解算器位于 `dist/`。[原生构建与依赖版本](../pmx_physics/backends/skirt/native/README.md)
 
 ```powershell
 .\scripts\install-pmx-physics.ps1
@@ -31,7 +31,9 @@ pmx-physics start "角色-衣摆试配.pmx" --type long_hair --group 0 --gravity
 pmx-physics refine "双马尾选型" --pick B2
 ```
 
-按 `inspect` 返回的组号选择两侧发束。显式指定骨链时，把每束写成一行从根到梢的数组传给 `--chains`。新长发会话默认 `--strands independent`，沿各束的原始权重和父骨分别装配纵向 Joint，各束可以自然交错。需要抵抗普通重力下的下坠时，加 `--lift-support` 可给予垂向支撑。`--strands linked` 可复现相邻主束带横向 Joint 的旧装配，已有会话沿用其原装配方式。
+按 `inspect` 返回的组号选择两侧发束。显式指定骨链时，把每束写成一行从根到梢的数组传给 `--chains`。默认 `--strands sparse` 保留每束原骨与蒙皮，沿原骨选取物理支点。每条主束默认 5 段，附属细束默认 3 段，可用 `--segments` 和 `--card-segments` 指定。两处支点间的原骨随上游旋转，各束可以交错。
+
+根梢参数按原始静止姿势下相邻骨头的距离插值。从固定挂点沿父子骨逐边累加，两侧主束与附属分支共用整组选区的最长路径归一化。分支沿用分叉处的深度，短枝可以提前结束。即使末端骨不绑刚体，有真实骨头坐标的末端也计入。要复现自定义固定挂点，可用 `--depth-pins` 传入所有固定根的骨号。分叉处给同一父级直接带动的子段分配相同的实际刚体质量。第一轮按原蒙皮发根、中段、发梢的四动作轨迹选取九格。需要在普通重力下抵抗下坠时可加 `--lift-support`。历史的逐骨装配可选 `--strands independent`，带相邻束横向约束的装配可选 `--strands linked`。已有会话沿用原设置。
 
 看旋转减速时各束散开的方向和收回的时机，以及跳跃落地后的回摆。`--gravity 0` 表示预览世界零重力，`--gravity 98` 可以比较普通世界重力。PMX 的世界重力由播放器设置。
 

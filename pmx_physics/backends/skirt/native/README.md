@@ -26,6 +26,8 @@ Saba、Bullet、GLM 和 spdlog 的授权文本在同目录 `licenses` 中。内�
 
 ## 长发解算器
 
+少段长发使用 `-SparseHair` 构建 `dist/long-hair-sparse-preview.exe`，也可用 `LONG_HAIR_SPARSE_PREVIEW_ENGINE` 指定。此解算器从临时的 `strand-bones.txt` 读取每束的完整原骨编号，在相同的蒙皮表面测量根、中、梢。
+
 同一构建脚本加 `-LongHair` 会生成独立的 `dist/long-hair-preview.exe`，也可以用 `LONG_HAIR_PREVIEW_ENGINE` 指定程序。两个部件复用上面的 Saba、Bullet、VMD 和渲染时间步长。长发预览用两种颜色区分左右发束，灰色头部标出头骨的运动与朝向。
 
 长发首筛每 0.3 秒记录发根、中段、发梢三个区域的蒙皮重心，转换到头骨局部坐标后比较四个动作。覆盖到骨链末端四分之一、且有至少三个采样顶点的发束进入签名。只有辅助骨链带少量根部权重时，工具另行测量末骨尾端位移。全部发束都缺少可采样的发梢时，使用各链的骨轨迹。

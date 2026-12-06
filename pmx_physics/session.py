@@ -79,15 +79,17 @@ def setup(args,folder):
     current=read_json(manifest) if manifest.exists() else None
     layout=None
     if args.type=="long_hair":
-        layout=args.strands or (current.get("layout","linked") if current else "independent")
+        layout=args.strands or (current.get("layout","linked") if current else "sparse")
         if layout=="linked" and args.lift_support:
-            raise ValueError("--lift-support 适用于 independent 逐束装配。")
+            raise ValueError("--lift-support 适用于 sparse 或 independent 逐束装配。")
+        if layout!="sparse" and any(v is not None for v in (args.segments,args.card_segments,args.depth_pins)):
+            raise ValueError("指定物理段数或深度挂点时请使用 --strands sparse。")
     backend=profile(args.type,layout)
     chains,opts=backend.fit_options(args,path)
     config=dict(version=1,type=args.type,gravity=args.gravity,source=str(path),source_sha256=digest(path),chains=chains,options=opts,
                 motions=backend.motion_list(args.motion),grid=args.grid)
     config["input_versions"]=input_versions(backend,config["motions"])
-    if layout=="independent":
+    if layout in ("independent","sparse"):
         config["layout"]=layout
     if current is not None:
         if current.get("layout")!=config.get("layout") or any(current.get(k)!=v for k,v in config.items()):
@@ -179,6 +181,8 @@ def run_round(folder,cfg,size,workers,parent=None,*,review_from=None):
     target.mkdir(exist_ok=True)
     receipt=target/"round.json"
     options=dict(cfg["options"],gravity=cfg["gravity"])
+    if cfg.get("layout")=="sparse":
+        options["strand_bones"]=cfg["chains"]
     motions=cfg["motions"]
     if hasattr(backend,"prepare_motions"):
         extra,motions=backend.prepare_motions(folder/"template.pmx",folder/"drives",motions,options)

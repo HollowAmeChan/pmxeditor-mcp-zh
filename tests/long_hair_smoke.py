@@ -50,8 +50,8 @@ def exercise(layout):
         (work / "selection.json").write_text("[[1,2,3],[4,5,6]]", encoding="utf-8")
         args = ["start", src.name, "--type", "long_hair", "--chains", "selection.json",
                 "--session", "hair", "--gravity", "0", "--grid", "2"]
-        if layout == "linked":
-            args.extend(["--strands", "linked"])
+        if layout != "sparse":
+            args.extend(["--strands", layout])
         first = run(work, *args)
         assert first.get("layout", "linked") == layout
         assert first["type"] == "long_hair" and first["preview_surface"] == "mesh"
@@ -88,5 +88,5 @@ def exercise(layout):
 
 
 if __name__ == "__main__":
-    for layout in ("linked", "independent"):
+    for layout in ("linked", "independent", "sparse"):
         exercise(layout)
