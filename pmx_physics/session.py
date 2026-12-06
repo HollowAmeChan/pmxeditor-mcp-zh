@@ -43,7 +43,9 @@ def validate_inputs(config,*,export=False):
         raise ValueError("源 PMX 已更新，请重新建立会话。")
     versions=config.get("input_versions",{})
     if export:
-        valid=versions.get("fitting")==digest(Path(backend.rigging.__file__))
+        files=backend.input_files(config["motions"])
+        keys=getattr(backend,"EXPORT_INPUT_KEYS",("fitting",))
+        valid=all(versions.get(key)==digest(files[key]) for key in keys)
     else:
         valid=versions==input_versions(backend,config["motions"])
     if not valid:

@@ -4,7 +4,7 @@
 
 ## 安装
 
-Windows 上使用 Python 3.10 或更新版本，安装 NumPy、SciPy 和 Pillow。裙摆后端需要 Blender 的 mmd_tools PMX 模块和带 libx264 的 FFmpeg。可用 `PMX_FORMAT_MODULE` 指定 `core/pmx/__init__.py`，用 `FFMPEG` 指定可执行文件。Windows x64 裙面解算器在 `dist/skirt-preview.exe`。[原生构建与依赖版本](../pmx_physics/backends/skirt/native/README.md)
+Windows 上使用 Python 3.10 或更新版本，安装 NumPy、SciPy 和 Pillow。两个后端共用 Blender 的 mmd_tools PMX 模块和带 libx264 的 FFmpeg。可用 `PMX_FORMAT_MODULE` 指定 `core/pmx/__init__.py`，用 `FFMPEG` 指定可执行文件。Windows x64 解算器位于 `dist/skirt-preview.exe` 和 `dist/long-hair-preview.exe`。[原生构建与依赖版本](../pmx_physics/backends/skirt/native/README.md)
 
 ```powershell
 .\scripts\install-pmx-physics.ps1
@@ -22,6 +22,16 @@ pmx-physics start "角色.pmx" --type skirt --group 0 --session "衣摆选型" -
 pmx-physics refine "衣摆选型" --pick B2
 pmx-physics apply "衣摆选型" --pick C2 --out "角色-衣摆试配.pmx"
 ```
+
+长后发、单马尾和双马尾使用 `long_hair` 类型。要连续调两个部件，把上一部件导出的 PMX 作为下一会话的输入。下面用已定稿的裙摆模型开始双马尾选型，四段驱动与裙摆相同。
+
+```powershell
+pmx-physics inspect "角色-衣摆试配.pmx" --type long_hair
+pmx-physics start "角色-衣摆试配.pmx" --type long_hair --group 0 --gravity 0 --session "双马尾选型"
+pmx-physics refine "双马尾选型" --pick B2
+```
+
+按 `inspect` 返回的组号选择两侧发束。显式指定骨链时，把每束写成一行从根到梢的数组传给 `--chains`。看旋转停下后各束的拖尾、摇摆换向时发梢的滞后，以及跳跃落地后的回摆。`--gravity 0` 表示预览世界零重力，`--gravity 98` 可以比较普通世界重力。PMX 的世界重力由播放器设置。
 
 第二轮满意时，直接用 `apply` 导出。如果想看选中参数以外更宽的范围，可以在导出前加一次 `review`。例如，第二轮选中 C1，运行下面的第一条命令。复核始终为 3×3，B2 原样保留第二轮 C1，其他八格提供跨范围对照。四个动作与前两轮相同。若最后仍偏好原选择，导出复核轮的 B2。
 

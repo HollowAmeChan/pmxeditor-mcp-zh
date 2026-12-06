@@ -19,6 +19,15 @@ Windows 需要 Visual Studio C++ x64 工具及 CMake。以下为测试版本，S
 
 ```powershell
 .\pmx_physics\backends\skirt\native\build.ps1 -Saba C:\src\saba -Bullet C:\src\bullet3
+.\pmx_physics\backends\skirt\native\build.ps1 -LongHair -Saba C:\src\saba -Bullet C:\src\bullet3
 ```
 
 Saba、Bullet、GLM 和 spdlog 的授权文本在同目录 `licenses` 中。内置 VMD 由工具生成，自选动作、角色模型和 FFmpeg 由本机提供。
+
+## 长发解算器
+
+同一构建脚本加 `-LongHair` 会生成独立的 `dist/long-hair-preview.exe`，也可以用 `LONG_HAIR_PREVIEW_ENGINE` 指定程序。两个部件复用上面的 Saba、Bullet、VMD 和渲染时间步长。长发预览用两种颜色区分左右发束，灰色头部标出头骨的运动与朝向。
+
+长发首筛每 0.3 秒记录发根、中段、发梢三个区域的蒙皮重心，转换到头骨局部坐标后比较四个动作。覆盖到骨链末端四分之一、且有至少三个采样顶点的发束进入签名。只有辅助骨链带少量根部权重时，工具另行测量末骨尾端位移。全部发束都缺少可采样的发梢时，使用各链的骨轨迹。
+
+每侧的 `surface_tips`、`bone_tips` 分别记录两类发束数量。`tip_peak_rms` 是该侧可见发束中最大的发梢蒙皮位移 RMS 峰值，`tip_rotation_deg` 记录可见发束末骨相对头骨与首帧的最大转角，`last_half_second_speed_rms` 记录末半秒相对头部的发梢速度 RMS。`bone_tip_peak` 等字段单独记录只有辅助骨端可以测量的发束。
